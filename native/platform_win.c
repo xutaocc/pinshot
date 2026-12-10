@@ -2568,6 +2568,7 @@ void ps_run_handover(void) {
 }
 
 void ps_rec_quit(void);
+void ps_resign(int english) { (void)english; }
 void ps_quit(void) {
   warm_helper_stop();
   tray_gone();

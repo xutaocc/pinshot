@@ -255,6 +255,13 @@ fn told(json : String, bytes : Option[Bytes]) -> Unit {
           open_settings(tab=tray_menu_tab("check-update"))
           check_update(true)
         }
+        "resign" => {
+          if capturing.untracked() || long_wid.v != 0 || rec_wid.v != 0 || exporting.v != "" || update_busy() {
+            toast(tr("请先结束截图、录屏、导出或更新，再重新签名。"))
+          } else if on_mac() {
+            ps_resign(if english.untracked() { 1 } else { 0 })
+          }
+        }
         "quit" => ps_quit()
         _ => ()
       }

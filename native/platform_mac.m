@@ -90,6 +90,16 @@ static NSMenu *makeMenu(NSString *spec, BOOL tray) {
     if (fields.count < 2)
       continue;
     NSString *title = [fields[1] stringByReplacingOccurrencesOfString:@"\b" withString:@"    "];
+    if (tray && [fields[0] isEqual:@"maintenance"] && fields.count == 3) {
+      if ([NSBundle.mainBundle URLForResource:@"resign" withExtension:@"sh"]) {
+        NSMenuItem *parent = [menu addItemWithTitle:title action:nil keyEquivalent:@""];
+        parent.submenu = [[NSMenu alloc] initWithTitle:title];
+        NSMenuItem *child = [parent.submenu addItemWithTitle:fields[2] action:@selector(tray:) keyEquivalent:@""];
+        child.target = actions;
+        child.representedObject = @"resign";
+      }
+      continue;
+    }
     NSMenuItem *item = [menu addItemWithTitle:title
                                        action:tray ? @selector(tray:) : @selector(item:)
                                 keyEquivalent:@""];
@@ -194,6 +204,31 @@ moonbit_bytes_t ps_args(void) {
   return ps_string([[args subarrayWithRange:NSMakeRange(1, args.count - 1)] componentsJoinedByString:@"\n"]);
 }
 void ps_quit(void) { [NSApp terminate:nil]; }
+void ps_resign(int english) {
+  NSBundle *bundle = NSBundle.mainBundle;
+  NSURL *helper = [bundle URLForResource:@"resign" withExtension:@"sh"];
+  if (!helper)
+    return;
+  NSAlert *alert = [NSAlert new];
+  alert.messageText = english ? @"Re-sign and restart PinShot?" : @"重新签名并重启 PinShot？";
+  alert.informativeText = english
+      ? @"Save any pins you need. PinShot will close, re-sign itself and reset its screen recording permission. Allow access again after restart."
+      : @"请先保存需要保留的贴图。PinShot 将退出，重新签名并重置自己的屏幕录制权限。重启后请重新授权。";
+  [alert addButtonWithTitle:english ? @"Cancel" : @"取消"];
+  [alert addButtonWithTitle:english ? @"Re-sign and restart" : @"重新签名并重启"];
+  [NSApp activateIgnoringOtherApps:YES];
+  if ([alert runModal] != NSAlertSecondButtonReturn)
+    return;
+  NSTask *task = [NSTask new];
+  task.executableURL = [NSURL fileURLWithPath:@"/bin/bash"];
+  task.arguments = @[helper.path, bundle.bundlePath, @(NSProcessInfo.processInfo.processIdentifier).stringValue,
+                     english ? @"en" : @"zh"];
+  NSError *error = nil;
+  if ([task launchAndReturnError:&error])
+    ps_quit();
+  else
+    [[NSAlert alertWithError:error] runModal];
+}
 int ps_ui_chinese(void) { return [NSLocale.preferredLanguages.firstObject hasPrefix:@"zh"]; }
 
 typedef struct {

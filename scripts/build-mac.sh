@@ -37,7 +37,10 @@ export PINSHOT_ROOT="$root"
 # shellcheck source=packaging/macos/bundle.sh
 source "$root/packaging/macos/bundle.sh"
 app_bundle "$app"
-codesign --force --deep --sign - "$app"
+identity=${PINSHOT_SIGN_IDENTITY:--}
+cp "$root/packaging/macos/resign.sh" "$app/Contents/Resources/"
+printf '%s\n' "$identity" > "$app/Contents/Resources/signing-identity"
+codesign --force --deep --sign "$identity" "$app"
 rm -f "$root/out/build/PinShot-mac.zip" "$root/out/build/PinShot-mac.dmg"
 (cd "$root/out/build" && ditto -c -k --sequesterRsrc --keepParent PinShot.app PinShot-mac.zip)
 dmg_stage=$(mktemp -d "${TMPDIR:-/tmp}/pinshot-dmg.XXXXXX")

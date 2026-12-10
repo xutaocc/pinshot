@@ -26,6 +26,9 @@ fn tr(zh : String) -> String {
 
 fn make_en_words() -> Map[String, String] {
   let m : Map[String, String] = Map::new()
+  m["维护"] = "Maintenance"
+  m["重新签名并重启…"] = "Re-sign and restart…"
+  m["请先结束截图、录屏、导出或更新，再重新签名。"] = "Finish the capture, recording, export, or update before re-signing."
   m["选择（V）"] = "Select (V)"
   m["矩形"] = "Rectangle"
   m["椭圆"] = "Ellipse"

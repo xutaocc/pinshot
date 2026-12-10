@@ -463,6 +463,7 @@ fn apply_keys() -> Unit {
     "\nfolder\t" +
     tr("打开截图文件夹") +
     (if updates_here() { "\ncheck-update\t" + tr("检查更新…") } else { "" }) +
+    (if on_mac() { "\nmaintenance\t" + tr("维护") + "\t" + tr("重新签名并重启…") } else { "" }) +
     "\n-\nquit\t" +
     tr("退出 PinShot") +
     "\n"

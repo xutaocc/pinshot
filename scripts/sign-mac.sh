@@ -39,6 +39,8 @@ if [ -z "$identity" ]; then
   exit 1
 fi
 echo "sign-mac.sh: signing with $identity"
+# The local maintenance helper uses the build machine's signing identity.
+rm -f "$app/Contents/Resources/signing-identity" "$app/Contents/Resources/resign.sh"
 codesign --force --options runtime --timestamp --keychain "$kc" --sign "$identity" "$app"
 codesign --verify --strict --deep -vv "$app"
 

@@ -153,6 +153,7 @@ extern "C" fn ps_toast_place(wid : Int, w : Int, h : Int) -> Unit = "ps_toast_pl
 extern "C" fn ps_tray_on() -> Int = "ps_tray_on"
 extern "C" fn ps_set_tray(on : Int) -> Unit = "ps_set_tray"
 extern "C" fn c_ps_args() -> Ptr = "ps_args"
+extern "C" fn ps_resign(english : Int) -> Unit = "ps_resign"
 extern "C" fn ps_quit() -> Unit = "ps_quit"
 extern "C" fn ps_hotkey(which : Int, mods : Int, vk : Int) -> Int = "ps_hotkey"
 extern "C" fn ps_key_record(on : Int) -> Int = "ps_key_record"
