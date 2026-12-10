@@ -3,15 +3,24 @@ test "text annotation uses measured advances and wraps long digit runs inside th
   let k = mon_scale.untracked()
   sel.set(Some(Rect::{ x: 100, y: 100, w: 600, h: 600 }))
   open_words(490.0, 250.0)
-  let digits = "11111111111111111111111111111111111111111111111111111111111111"
+  let digits = "文字11111111111111111111111111111111111111111111111111111111111111"
   words_field.set(digits)
   commit_words()
   let m = marks.untracked()[0]
   let f = words_frame(m, k)
   assert_true(f.cx + f.hw <= 700.0 && m.words == digits)
   t.run_shown(100.0)
-  let lines = t.lines_of(digits)
-  assert_true(lines.length() > 1 && lines.join("") == digits)
+  let lines = t.lines_of("文字1")
+  let visible = lines.join("").split("\n").join("")
+  assert_true(lines.length() > 1 && visible == digits)
+  assert_true(lines[0].contains("文字1"))
+  let width = m.lettering.wrap_em * words_font_size(m)
+  for i in 0..<(lines.length() - 1) {
+    let row = lines[i].split("\n")[0]
+    assert_true(annotation_text_layout(row + "1", words_font_size(m)).size(None).0 > width)
+  }
+  let manual = { ..m, words: "标题\n\n" + digits }
+  assert_true(annotation_display_text(manual, words_font_size(m)).contains("标题\n\n文字1"))
   let single = words_frame({ ..m, words: "1" }, k)
   assert_true(single.hw < f.hw && single.hh < f.hh)
   edit_mark_words(m)

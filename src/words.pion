@@ -1,5 +1,6 @@
 import "signals"
 import "ui"
+import "text"
 import "view"
 
 let words_open : signals::Signal[Option[(Double, Double)]] = signals::signal_by(None, same=fn(a, b) {
@@ -111,13 +112,49 @@ fn annotation_text_layout(words : String, size : Double) -> ui::FieldLaid {
     min_lines: 1, max_lines: 1000000, trim: false }
 }
 
+// Break at the last complete glyph cluster that fits. The newlines in this
+// projection belong to the drawing only; the editable string keeps its own breaks.
+fn annotation_display_text(m : Mark, size : Double) -> String {
+  let limit = m.lettering.wrap_em * size
+  if limit <= 0.0 { return m.words }
+  let rows : Array[String] = []
+  for paragraph in m.words.split("\n") {
+    if annotation_text_layout(paragraph, size).size(None).0 <= limit {
+      rows.push(paragraph)
+      continue
+    }
+    let edges = text::graphemes_utf8(paragraph)
+    let mut start = 0
+    while start + 1 < edges.length() {
+      let fits = fn(end : Int) {
+        let row = str_slice_bytes(paragraph, edges[start], edges[end])
+        annotation_text_layout(row, size).size(None).0 <= limit
+      }
+      let mut last = start + 1
+      let mut end = last
+      // Probe locally so narrow boxes and long pasted paragraphs stay inexpensive.
+      while end < edges.length() - 1 {
+        end = clampi(start + 2 * (last - start), last + 1, edges.length() - 1)
+        if !fits(end) { break }
+        last = end
+      }
+      while last + 1 < end {
+        let mid = last + (end - last) / 2
+        if fits(mid) { last = mid } else { end = mid }
+      }
+      rows.push(str_slice_bytes(paragraph, edges[start], edges[last]))
+      start = last
+    }
+  }
+  rows.join("\n")
+}
+
 fn annotation_text_size(m : Mark, size : Double) -> (Double, Double) {
-  let layout = annotation_text_layout(m.words, size)
-  let natural = layout.size(None)
+  let shown = annotation_display_text(m, size)
+  let natural = annotation_text_layout(shown, size).size(None)
   let width = natural.0.ceil() + 2.0
   let limit = m.lettering.wrap_em * size
-  if limit <= 0.0 || width <= limit { return (width, natural.1) }
-  (limit, layout.size(Some(limit)).1)
+  (if limit > 0.0 { dmin(limit, width) } else { width }, natural.1)
 }
 
 fn words_editor(layer : view::View) -> Unit {
