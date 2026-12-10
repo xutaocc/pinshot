@@ -895,6 +895,7 @@ void ps_capture_release(void) {
   }
 }
 
+int32_t ps_picker_color(void) { return -1; }
 int32_t ps_pixel(int32_t x, int32_t y) {
   if (!cap.bits || cap_busy || x < 0 || y < 0 || x >= cap.w || y >= cap.h) return -1;
   const uint8_t *p = cap.bits + (size_t)y * cap.pitch + (size_t)x * 4;

@@ -1,3 +1,4 @@
+import "hostapi"
 import "pixels"
 import "view"
 
@@ -17,7 +18,7 @@ fn mag_shown() -> Bool {
   }
   match hand.get() {
     Drawing(_, _) | Sizing(_, _, _) => true
-    Free => sel.get().is_none()
+    Free => hostapi::platform() != 0 && sel.get().is_none()
     _ => false
   }
 }

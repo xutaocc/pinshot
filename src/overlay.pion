@@ -454,7 +454,7 @@ fn overlay_window(root : view::View) -> Unit {
     capture_translate_hint(stage)
     capture_record_hint(stage)
     toolbar(stage)
-    if hostapi::platform() != 0 { magnifier(stage) }
+    magnifier(stage)
   })
 }
 
@@ -1401,7 +1401,7 @@ fn nudge(dx : Int, dy : Int) -> Unit {
 
 fn copy_color() -> Unit {
   let (x, y) = pointer_px.untracked()
-  let c = pixel_at(x.to_int(), y.to_int())
+  let c = if hostapi::platform() == 0 && hand.untracked() is Free && sel.untracked().is_none() { ps_picker_color() } else { pixel_at(x.to_int(), y.to_int()) }
   if c >= 0 {
     hostapi::clipboard_set(hex6(c))
   }

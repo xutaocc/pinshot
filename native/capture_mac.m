@@ -78,6 +78,9 @@ NSScreen *ps_capture_screen(void) { return capturedScreen; }
 @interface PSCaptureDisplay : NSObject
 @property(strong) NSScreen *screen;
 @property(strong) NSImage *picture;
+@property(strong) NSData *samplePixels;
+@property int sampleWidth;
+@property int sampleHeight;
 @property(copy) NSString *windows;
 @property(strong) NSPanel *panel;
 @end
@@ -87,7 +90,8 @@ NSScreen *ps_capture_screen(void) { return capturedScreen; }
 static NSArray<PSCaptureDisplay *> *displayShots;
 static int sessionID;
 static BOOL masksVisible;
-static NSTimer *standbyCursorTimer;
+static NSTimer *pickerTimer;
+static NSPanel *pickerPanel;
 static NSPanel *handoffPanel;
 static void showMasks(BOOL show);
 
@@ -155,33 +159,39 @@ static NSString *windowList(CGDirectDisplayID displayID, CGFloat k) {
   return list;
 }
 
-static BOOL keepImage(CGImageRef image) {
+static NSData *imagePixels(CGImageRef image) {
   if (!image)
-    return NO;
+    return nil;
   int w = (int)CGImageGetWidth(image);
   int h = (int)CGImageGetHeight(image);
   if (w <= 0 || h <= 0)
-    return NO;
+    return nil;
   int stride = w * 4;
   uint8_t *buf = (uint8_t *)malloc((size_t)stride * h);
   if (!buf)
-    return NO;
+    return nil;
   CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
   CGContextRef ctx = CGBitmapContextCreate(buf, (size_t)w, (size_t)h, 8, (size_t)stride, space,
                                            (CGBitmapInfo)kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
   CGColorSpaceRelease(space);
   if (!ctx) {
     free(buf);
-    return NO;
+    return nil;
   }
   CGContextSetBlendMode(ctx, kCGBlendModeCopy);
   CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), image);
   CGContextRelease(ctx);
-  capturePixels = [NSData dataWithBytesNoCopy:buf length:(size_t)stride * h freeWhenDone:YES];
+  return [NSData dataWithBytesNoCopy:buf length:(size_t)stride * h freeWhenDone:YES];
+}
+
+static BOOL keepImage(CGImageRef image) {
+  NSData *pixels = imagePixels(image);
+  if (!pixels) return NO;
+  capturePixels = pixels;
   capBits = capturePixels.bytes;
-  width = w;
-  height = h;
-  pitch = stride;
+  width = (int)CGImageGetWidth(image);
+  height = (int)CGImageGetHeight(image);
+  pitch = width * 4;
   return YES;
 }
 
@@ -282,6 +292,110 @@ int ps_use_display(int session, int index) {
   return 1;
 }
 
+// Sample the same immutable sRGB capture used for export, before the dimming mask is drawn.
+typedef struct {
+  const uint8_t *bits;
+  int width, height, x, y;
+} PSPixelSample;
+
+static PSPixelSample sampleAt(NSScreen *screen, NSPoint point) {
+  PSPixelSample sample = {0};
+  if (!screen || !NSPointInRect(point, screen.frame)) return sample;
+  if (ps_display_id(screen) == ps_display_id(capturedScreen)) {
+    sample = (PSPixelSample){capBits, width, height};
+  } else {
+    for (PSCaptureDisplay *shot in displayShots) {
+      if (ps_display_id(shot.screen) != ps_display_id(screen) || !shot.picture) continue;
+      if (!shot.samplePixels) {
+        CGImageRef image = [shot.picture CGImageForProposedRect:NULL context:nil hints:nil];
+        shot.samplePixels = imagePixels(image);
+        if (!shot.samplePixels) break;
+        shot.sampleWidth = (int)CGImageGetWidth(image);
+        shot.sampleHeight = (int)CGImageGetHeight(image);
+      }
+      sample = (PSPixelSample){shot.samplePixels.bytes, shot.sampleWidth, shot.sampleHeight};
+      break;
+    }
+  }
+  if (sample.bits) {
+    NSRect r = screen.frame;
+    sample.x = MIN(sample.width - 1, (int)((point.x - NSMinX(r)) * sample.width / NSWidth(r)));
+    sample.y = MIN(sample.height - 1, (int)((NSMaxY(r) - point.y) * sample.height / NSHeight(r)));
+  }
+  return sample;
+}
+
+static int sampleRGB(PSPixelSample s, int x, int y) {
+  if (!s.bits || x < 0 || y < 0 || x >= s.width || y >= s.height) return -1;
+  const uint8_t *p = s.bits + ((size_t)y * s.width + x) * 4;
+  return (p[2] << 16) | (p[1] << 8) | p[0];
+}
+
+int ps_picker_color(void) {
+  if (!masksVisible) return -1;
+  PSPixelSample s = sampleAt(ps_mouse_screen(), NSEvent.mouseLocation);
+  return sampleRGB(s, s.x, s.y);
+}
+
+@interface PSPickerView : NSView
+@property CGDirectDisplayID displayID;
+@property int px, py;
+@property(copy) NSString *label;
+@property(strong) NSBitmapImageRep *grid;
+@end
+@implementation PSPickerView
+- (BOOL)isFlipped { return YES; }
+- (void)drawRect:(NSRect)dirty {
+  [NSColor.blackColor setFill];
+  NSRectFill(self.bounds);
+  NSGraphicsContext.currentContext.imageInterpolation = NSImageInterpolationNone;
+  [_grid drawInRect:NSMakeRect(1, 1, 152, 104) fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:1 respectFlipped:YES hints:nil];
+  [NSColor.whiteColor setStroke];
+  [NSBezierPath strokeRect:NSMakeRect(73, 49, 8, 8)];
+  [_label drawAtPoint:NSMakePoint(4, 109) withAttributes:@{NSForegroundColorAttributeName:NSColor.whiteColor,
+      NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightMedium]}];
+}
+@end
+
+static void updatePicker(void) {
+  NSPoint p = NSEvent.mouseLocation;
+  NSScreen *screen = ps_mouse_screen();
+  PSPixelSample s = sampleAt(screen, p);
+  if (!s.bits) { [pickerPanel orderOut:nil]; return; }
+  if (!pickerPanel) {
+    pickerPanel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 154, 129)
+        styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
+    pickerPanel.ignoresMouseEvents = YES;
+    pickerPanel.level = NSScreenSaverWindowLevel + 2;
+    pickerPanel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
+    PSPickerView *view = [[PSPickerView alloc] initWithFrame:NSMakeRect(0, 0, 154, 129)];
+    view.grid = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:19 pixelsHigh:13 bitsPerSample:8
+        samplesPerPixel:3 hasAlpha:NO isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+    pickerPanel.contentView = view;
+  }
+  PSPickerView *view = (PSPickerView *)pickerPanel.contentView;
+  CGDirectDisplayID did = ps_display_id(screen);
+  if (pickerPanel.visible && did == view.displayID && s.x == view.px && s.y == view.py) return;
+  view.displayID = did;
+  view.px = s.x;
+  view.py = s.y;
+  for (int j = 0; j < 13; j++) {
+    uint8_t *dst = view.grid.bitmapData + j * view.grid.bytesPerRow;
+    for (int i = 0; i < 19; i++, dst += 3) {
+      int rgb = MAX(0, sampleRGB(s, s.x + i - 9, s.y + j - 6));
+      dst[0] = rgb >> 16; dst[1] = rgb >> 8; dst[2] = rgb;
+    }
+  }
+  view.label = [NSString stringWithFormat:@"%d, %d   #%06X", s.x, s.y, sampleRGB(s, s.x, s.y)];
+  NSRect r = screen.frame;
+  NSSize size = pickerPanel.frame.size;
+  CGFloat x = p.x + 20 + size.width <= NSMaxX(r) ? p.x + 20 : p.x - size.width - 20;
+  CGFloat y = p.y - 24 - size.height >= NSMinY(r) ? p.y - 24 - size.height : p.y + 24;
+  [pickerPanel setFrameOrigin:NSMakePoint(x, y)];
+  view.needsDisplay = YES;
+  if (!pickerPanel.visible) [pickerPanel orderFrontRegardless];
+}
+
 static void showMasks(BOOL show) {
   masksVisible = show;
   for (PSCaptureDisplay *shot in displayShots) {
@@ -311,9 +425,11 @@ static void showMasks(BOOL show) {
   }
   // AppKit can restore the key window's arrow after an entry event, even if the pointer
   // is now stationary on a non-key panel. Keep the correction local to visible standby masks.
-  if (show && displayShots.count > 1) {
-    if (!standbyCursorTimer) {
-      standbyCursorTimer = [NSTimer timerWithTimeInterval:1.0 / 30.0 repeats:YES block:^(NSTimer *timer) {
+  if (show) {
+    updatePicker();
+    if (!pickerTimer) {
+      pickerTimer = [NSTimer timerWithTimeInterval:1.0 / 30.0 repeats:YES block:^(NSTimer *timer) {
+        updatePicker();
         NSPoint p = NSEvent.mouseLocation;
         for (PSCaptureDisplay *shot in displayShots) {
           NSPanel *panel = shot.panel;
@@ -323,11 +439,12 @@ static void showMasks(BOOL show) {
           }
         }
       }];
-      [NSRunLoop.mainRunLoop addTimer:standbyCursorTimer forMode:NSRunLoopCommonModes];
+      [NSRunLoop.mainRunLoop addTimer:pickerTimer forMode:NSRunLoopCommonModes];
     }
   } else {
-    [standbyCursorTimer invalidate];
-    standbyCursorTimer = nil;
+    [pickerPanel orderOut:nil];
+    [pickerTimer invalidate];
+    pickerTimer = nil;
   }
 }
 
