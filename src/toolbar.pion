@@ -858,7 +858,7 @@ fn style_row(row : view::View) -> Unit {
       })
 
       let sz_w = 3.0 * 28.0 + 2.0 * bar_gap
-      let _ = clip.box(fn(sz_grp) {
+      clip.pick(size_tool, fn(sz_grp, kind) {
         let _ = sz_grp
         .width(view::Live::Is(Some(sz_w)))
         .height(view::Live::Is(Some(28.0)))
@@ -866,6 +866,7 @@ fn style_row(row : view::View) -> Unit {
         .row(view::Live::Is(true))
         .gap(view::Live::Is(bar_gap))
         .lines_up(view::Live::Is(Some(view::Along::Middle)))
+        if settings.untracked().sizes.value(kind) > 0 { numeric_size_control(sz_grp, kind); return }
         let sz_views : Map[Int, view::View] = Map::new()
         sliding_thumb(
           sz_grp,
@@ -902,7 +903,7 @@ fn style_row(row : view::View) -> Unit {
             })
           })
         }
-      })
+      }, at_once=true)
 
       let col_w = bar_gap + bar_rule + bar_gap + colors.length().to_double() * 28.0 + (colors.length() - 1).to_double() * bar_gap
       let _ = clip.box(fn(csec) {

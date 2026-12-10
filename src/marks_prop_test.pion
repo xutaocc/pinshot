@@ -41,7 +41,7 @@ fn gen_mark(r : Rng, t : Tool) -> Mark {
     pts.push(p)
     last = p
   }
-  Mark::{ badge: plain_badge, lettering: plain_lettering, id: r.int(1, 1000), tool: t, pts, color: 0xD84A2FFFL, size: r.int(0, 2), n: r.int(0, 9), words: gen_words(r) }
+  Mark::{ stroke_pt: 0, badge: plain_badge, lettering: plain_lettering, id: r.int(1, 1000), tool: t, pts, color: 0xD84A2FFFL, size: r.int(0, 2), n: r.int(0, 9), words: gen_words(r) }
 }
 
 fn gen_any_mark(r : Rng) -> Mark {

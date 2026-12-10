@@ -31,6 +31,7 @@ fn gen_settings(r : Rng) -> Settings {
     save_dir: nonempty(gen_text(r)),
     keep_copies: r.percent(50),
     control_size: r.int(0, 2),
+    sizes: { font: r.int(5, 144), badge: r.int(14, 128), arrow: r.int(1, 48), frame: r.int(1, 48), pen: r.int(1, 48), highlight: r.int(1, 48) },
     toolbar_size: r.int(0, 2),
     capture_keep: r.percent(50),
     language: r.int(0, 2),

@@ -1,0 +1,141 @@
+import "headless"
+import "signals"
+import "view"
+
+#derive(Eq)
+struct AnnotationSizes {
+  font : Int
+  badge : Int
+  arrow : Int
+  frame : Int
+  pen : Int
+  highlight : Int
+}
+
+fn AnnotationSizes::value(s : AnnotationSizes, t : Tool) -> Int {
+  match t {
+    Words => s.font
+    Number => s.badge
+    Arrow | Line | Polyline => s.arrow
+    Box | Oval => s.frame
+    Pen => s.pen
+    Highlighter => s.highlight
+    _ => 0
+  }
+}
+
+fn mark_stroke(m : Mark) -> Double {
+  if m.stroke_pt > 0 { m.stroke_pt.to_double() }
+  else if m.tool == Highlighter { highlighter_pt(m.size) }
+  else { line_pt(m.size) }
+}
+
+fn size_tool() -> Tool {
+  if words_open.get().is_some() {
+    return Words
+  }
+  if selected.get() is Some(id) {
+    for m in marks.get() { if m.id == id { return m.tool } }
+  }
+  tool.get()
+}
+
+fn current_annotation_size(t : Tool) -> Int {
+  if t == Words && words_open.get().is_some() { return words_edit_size.get().round().to_int() }
+  if selected.get() is Some(id) {
+    for m in marks.get() {
+      if m.id == id && m.tool == t {
+        return (match t { Words => words_font_size(m); Number => badge_diameter(m); _ => mark_stroke(m) }).round().to_int()
+      }
+    }
+  }
+  settings.get().sizes.value(t)
+}
+
+fn size_range(t : Tool) -> (Int, Int) {
+  match t { Words => (5, 144); Number => (14, 128); _ => (1, 48) }
+}
+
+fn remember_size(t : Tool, n : Int) -> Unit {
+  change_settings(fn(s) {
+    let sizes = match t {
+      Words => { ..s.sizes, font: n }
+      Number => { ..s.sizes, badge: n }
+      Arrow | Line | Polyline => { ..s.sizes, arrow: n }
+      Box | Oval => { ..s.sizes, frame: n }
+      Pen => { ..s.sizes, pen: n }
+      Highlighter => { ..s.sizes, highlight: n }
+      _ => s.sizes
+    }
+    { ..s, sizes }
+  })
+}
+
+fn apply_annotation_size(t : Tool, value : Int) -> Unit {
+  let (lo, hi) = size_range(t)
+  let n = clampi(value, lo, hi)
+  remember_size(t, n)
+  if t == Words && words_open.untracked().is_some() {
+    words_edit_size.set(n.to_double())
+    return
+  }
+  let resize = fn(m : Mark) -> Mark {
+    match t {
+      Words => { ..m, lettering: { ..m.lettering, font_size: n.to_double() } }
+      Number => { ..m, badge: { ..m.badge, diameter: n } }
+      _ => { ..m, stroke_pt: n }
+    }
+  }
+  if selected.untracked() is Some(id) && mark_index(id) is Some(i) {
+    let m = marks.untracked()[i]
+    if m.tool == t && m != resize(m) { replace_mark(i, resize(m)) }
+  }
+  if draft.untracked() is Some(m) && m.tool == t { draft.set(Some(resize(m))) }
+}
+
+fn numeric_size_control(row : view::View, t : Tool) -> Unit {
+  let (lo, hi) = size_range(t)
+  let label = match t { Words => "字号"; Number => "标号直径"; _ => "线宽" }
+  let preview : signals::Signal[Option[Int]] = signals::signal(None)
+  let value = fn() { match preview.get() { Some(n) => n; None => current_annotation_size(t) } }
+  let _ = row.row(view::Live::Is(true)).gap(view::Live::Is(4.0)).lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .on_wheel_moves(fn(w) {
+      if w.dy == 0.0 { return false }
+      apply_annotation_size(t, value() + (if w.dy < 0.0 { 1 } else { -1 }))
+      true
+    })
+  let _ = headless::slider(row, fn() { tr(label) }, fn() { value().to_double() },
+    min=lo.to_double(), max=hi.to_double(), step=1.0, focus_on_press=false,
+    fn(v) { preview.set(Some(v.round().to_int())) },
+    fn(track, _) {
+      let _ = track.width(view::Live::Is(Some(46.0))).height(view::Live::Is(Some(24.0)))
+      let _ = track.box(fn(rail) {
+        let _ = rail.over_at(view::Live::Is((Some(0.0), Some(10.0), None, None)))
+          .width(view::Live::Is(Some(46.0))).height(view::Live::Is(Some(4.0))).radius(view::Live::Is(2.0)).ground(view::Live::Is(0x777980FFL))
+      })
+      let _ = track.box(fn(knob) {
+        let _ = knob.over_at(view::Live::By(fn() { (Some(36.0 * (value() - lo).to_double() / (hi - lo).to_double()), Some(7.0), None, None) }))
+          .width(view::Live::Is(Some(10.0))).height(view::Live::Is(Some(10.0))).radius(view::Live::Is(5.0)).ground(view::Live::Is(0xFFFFFFFFL))
+      })
+    }, thumb_room=10.0, on_commit=fn(v) { apply_annotation_size(t, v.round().to_int()); preview.set(None) })
+  let _ = row.box(fn(btn) {
+    let _ = btn.width(view::Live::Is(Some(40.0))).height(view::Live::Is(Some(24.0))).radius(view::Live::Is(6.0))
+      .ground(view::Live::Is(0xFFFFFF24L)).lines_up(view::Live::Is(Some(view::Along::Middle))).lies_along(view::Live::Is(view::Lies::Middle))
+      .presses(view::Live::Is(true)).cursor(view::Live::Is(Some(view::Cursor::Hand)))
+      .says(view::Live::By(fn() { Some(view::said(view::Role::Button, label=tr(label), value=value().to_string())) }))
+      .on_press(fn() {
+        let lines : Array[String] = []
+        for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 21, 24, 26, 28, 32, 36, 40, 48, 56, 64, 72, 96, 128, 144] {
+          if n >= lo && n <= hi {
+            lines.push(n.to_string() + "\t" + n.to_string() + " pt\t" + (if n == value() { "c" } else { "" }))
+          }
+        }
+        let n = parse_int_or(text_of(ps_popup_menu(0, utf8_encode(menu_lines(lines)))), 0)
+        if n >= lo && n <= hi { apply_annotation_size(t, n) }
+      })
+    let _ = btn.box(fn(v) {
+      let _ = v.words(view::Live::By(fn() { value().to_string() + " ▾" }), look=view::WordsLook::{ ..view::words_plain, size: 12.0, line: 16.0, wrap: false }).ink(view::Live::Is(0xFFFFFFFFL))
+    })
+    tip_follows(btn, fn() { label }, view::Bottom)
+  })
+}

@@ -160,7 +160,7 @@ test "highlighter: auto text-snapping, rendering, hit-testing, and erasing" {
     Some(pts) => {
       assert_eq(pts.length(), 4)
       assert_true(pts[1].1 <= pts[2].1 + 0.001)
-      let m = Mark::{ badge: plain_badge, lettering: plain_lettering, id: 99, tool: Highlighter, pts, color: 0xFFD60AFFL, size: 1, n: 1, words: "" }
+      let m = Mark::{ stroke_pt: 0, badge: plain_badge, lettering: plain_lettering, id: 99, tool: Highlighter, pts, color: 0xFFD60AFFL, size: 1, n: 1, words: "" }
       let layers = mark_layers(m, 1.0)
       assert_eq(layers.length(), 1)
       assert_true(mark_hit(m, 200.0, 230.0, 1.0, false))

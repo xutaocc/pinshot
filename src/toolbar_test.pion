@@ -6,7 +6,7 @@ test "toolbar: the style row shows colours for the picked mark's kind, also whil
     let ms : Array[Mark] = []
     let n = r.int(1, 8)
     for i in 0..<n {
-      ms.push(Mark::{ badge: plain_badge, lettering: plain_lettering, id: 100 + i, tool: kinds[r.int(0, kinds.length() - 1)], pts: [(1.0, 2.0), (30.0, 40.0)], color: 0L, size: 1, n: 0, words: "" })
+      ms.push(Mark::{ stroke_pt: 0, badge: plain_badge, lettering: plain_lettering, id: 100 + i, tool: kinds[r.int(0, kinds.length() - 1)], pts: [(1.0, 2.0), (30.0, 40.0)], color: 0L, size: 1, n: 0, words: "" })
     }
     let at = r.int(0, n - 1)
     let m = ms[at]
@@ -334,5 +334,37 @@ test "number controls edit, scale and delete one annotated badge" {
   assert_true(marks.untracked().length() == 0 && undo())
   assert_true(same_mark(marks.untracked()[0], plain))
   badge_letters.set(false)
+  overlay_tester_done(t)
+}
+
+test "toolbar: text size changes while typing and stroke sizes carry over by tool" {
+  let saved = settings.untracked()
+  let t = overlay_tester()
+  sel.set(Some(Rect::{ x: 200, y: 200, w: 1600, h: 1000 }))
+  tool.set(Words)
+  open_words(400.0, 400.0)
+  words_field.set("文字")
+  t.run_shown(400.0)
+  let (x, y, w, h) = t.get(view::Role::Slider, label=tr("字号")).rect
+  t.drag(x + 6.0, y + h / 2.0, x + w / 2.0, y + h / 2.0)
+  t.run_shown(200.0)
+  let size = words_edit_size.untracked()
+  assert_true(size > 40.0 && words_open.untracked().is_some())
+  t.wheel(x + w / 2.0, y + h / 2.0, -1.0)
+  assert_true(words_edit_size.untracked() == size + 1.0)
+  commit_words()
+  assert_true(words_font_size(marks.untracked()[0]) == size + 1.0)
+  let previous = new_mark(Pen, [(0.0, 0.0), (20.0, 20.0)])
+  for pair in [(Number, 45), (Line, 13), (Box, 8), (Pen, 21), (Highlighter, 35)] {
+    apply_annotation_size(pair.0, pair.1)
+  }
+  reset_marks()
+  let stored = settings_of(json_of(text_of(ps_read_file(cstr(settings_path())))), default_settings())
+  assert_true(stored.sizes == settings.untracked().sizes)
+  assert_true(new_mark(Pen, previous.pts).stroke_pt == 21 && previous.stroke_pt == saved.sizes.pen)
+  assert_true(new_mark(Arrow, previous.pts).stroke_pt == 13 && new_mark(Oval, previous.pts).stroke_pt == 8)
+  assert_true(badge_diameter(new_mark(Number, previous.pts)) == 45.0)
+  assert_true(words_font_size(new_mark(Words, previous.pts)) == size + 1.0)
+  change_settings(fn(_) { saved })
   overlay_tester_done(t)
 }

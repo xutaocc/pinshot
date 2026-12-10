@@ -20,6 +20,7 @@ struct Settings {
   save_dir : String
   keep_copies : Bool
   control_size : Int
+  sizes : AnnotationSizes
   toolbar_size : Int
   capture_keep : Bool
   language : Int
@@ -168,6 +169,7 @@ fn settings_with(save_dir : String) -> Settings {
     keep_copies: false,
     control_size: 1,
     toolbar_size: 1,
+    sizes: { font: 18, badge: 26, arrow: 4, frame: 4, pen: 4, highlight: 16 },
     capture_keep: true,
     sound: true,
     show_tray: true,
@@ -288,6 +290,14 @@ fn settings_of(read : Option[json::Json], d : Settings) -> Settings {
         save_dir: text("save_dir", d.save_dir),
         keep_copies: flag("keep_copies", d.keep_copies),
         control_size: clampi(num("control_size", d.control_size), 0, 2),
+        sizes: {
+          font: clampi(num("font_pt", d.sizes.font), 5, 144),
+          badge: clampi(num("badge_pt", d.sizes.badge), 14, 128),
+          arrow: clampi(num("arrow_pt", d.sizes.arrow), 1, 48),
+          frame: clampi(num("frame_pt", d.sizes.frame), 1, 48),
+          pen: clampi(num("pen_pt", d.sizes.pen), 1, 48),
+          highlight: clampi(num("highlight_pt", d.sizes.highlight), 1, 48),
+        },
         toolbar_size: clampi(num("toolbar_size", d.toolbar_size), 0, 2),
         capture_keep: flag("capture_keep", d.capture_keep),
         sound: flag("sound", d.sound),
@@ -372,6 +382,12 @@ fn settings_text(s : Settings) -> String {
   o["save_dir"] = json_str(s.save_dir)
   o["keep_copies"] = json_bool(s.keep_copies)
   o["control_size"] = json_num(s.control_size.to_double())
+  o["font_pt"] = json_num(s.sizes.font.to_double())
+  o["badge_pt"] = json_num(s.sizes.badge.to_double())
+  o["arrow_pt"] = json_num(s.sizes.arrow.to_double())
+  o["frame_pt"] = json_num(s.sizes.frame.to_double())
+  o["pen_pt"] = json_num(s.sizes.pen.to_double())
+  o["highlight_pt"] = json_num(s.sizes.highlight.to_double())
   o["toolbar_size"] = json_num(s.toolbar_size.to_double())
   o["capture_keep"] = json_bool(s.capture_keep)
   o["sound"] = json_bool(s.sound)

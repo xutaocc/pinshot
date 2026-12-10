@@ -40,6 +40,7 @@ struct Lettering {
 let plain_lettering : Lettering = { angle: 0.0, font_size: 0.0 }
 
 struct Mark {
+  stroke_pt : Int
   lettering : Lettering
   badge : BadgeStyle
   id : Int
@@ -211,9 +212,11 @@ fn new_mark(t : Tool, pts : Array[(Double, Double)]) -> Mark {
   } else {
     0
   }
+  let sizes = settings.untracked().sizes
   Mark::{
-    lettering: plain_lettering,
-    badge: { ..plain_badge, letters: t == Number && badge_letters.untracked() },
+    stroke_pt: if t == Words || t == Number { sizes.arrow } else { sizes.value(t) },
+    lettering: { ..plain_lettering, font_size: if t == Words { sizes.font.to_double() } else { 0.0 } },
+    badge: { ..plain_badge, diameter: if t == Number { sizes.badge } else { 0 }, letters: t == Number && badge_letters.untracked() },
     id: mark_ids.v,
     tool: t,
     pts,
@@ -259,7 +262,7 @@ fn circle_path(cx : Double, cy : Double, r : Double) -> String {
 }
 
 fn mark_layers(m : Mark, k : Double) -> Array[pixels::VectorPath] {
-  let w = line_pt(m.size) * k
+  let w = mark_stroke(m) * k
   match m.tool {
     Box => {
       let (x0, y0) = m.pts[0]
@@ -355,7 +358,7 @@ fn mark_layers(m : Mark, k : Double) -> Array[pixels::VectorPath] {
         let d = sb.to_string()
         if d == "" { [] } else { [fill_layer(d, hc)] }
       } else {
-        let hw = highlighter_pt(m.size) * k
+        let hw = mark_stroke(m) * k
         let sb = StringBuilder::new()
         let mut last = m.pts[0]
         sb.write_string("M\{num(last.0)} \{num(last.1)}")
@@ -390,7 +393,7 @@ fn mark_layers(m : Mark, k : Double) -> Array[pixels::VectorPath] {
         if len > r + k {
           let ux = dx / len
           let uy = dy / len
-          let head = dmin(r * 0.72, (len - r) * 0.55)
+          let head = dmin(dmax(r * 0.72, w * 2.8), (len - r) * 0.55)
           let base_x = tx - ux * head
           let base_y = ty - uy * head
           let wing = head * 0.52
@@ -775,10 +778,8 @@ fn to_segment(px : Double, py : Double, a : (Double, Double), b : (Double, Doubl
 fn mark_hit(m : Mark, x : Double, y : Double, k : Double, inside : Bool) -> Bool {
   let reach = (if m.tool == MosaicBrush {
     mosaic_brush_pt(m.size)
-  } else if m.tool == Highlighter {
-    highlighter_pt(m.size)
   } else {
-    line_pt(m.size)
+    mark_stroke(m)
   }) * k / 2.0 + 5.0 * k
   match m.tool {
     Line | Arrow => mark_hit({ ..m, tool: Polyline, pts: line_samples(m) }, x, y, k, inside)
@@ -895,7 +896,7 @@ fn moved_by(m : Mark, dx : Double, dy : Double) -> Mark {
 }
 
 test "mark hit" {
-  let line = Mark::{ badge: plain_badge, lettering: plain_lettering, id: 1, tool: Line, pts: [(0.0, 0.0), (100.0, 0.0)], color: 0L, size: 1, n: 0, words: "" }
+  let line = Mark::{ stroke_pt: 0, badge: plain_badge, lettering: plain_lettering, id: 1, tool: Line, pts: [(0.0, 0.0), (100.0, 0.0)], color: 0L, size: 1, n: 0, words: "" }
   assert_true(mark_hit(line, 50.0, 4.0, 1.0, false))
   assert_false(mark_hit(line, 50.0, 30.0, 1.0, false))
   let box = Mark::{ ..line, tool: Box, pts: [(0.0, 0.0), (100.0, 100.0)] }
@@ -910,7 +911,7 @@ test "mark hit" {
 }
 
 test "oval hit: a flat ellipse does not grab presses past its ends" {
-  let m = Mark::{ badge: plain_badge, lettering: plain_lettering, id: 1, tool: Oval, pts: [(0.0, 0.0), (200.0, 20.0)], color: 0L, size: 1, n: 0, words: "" }
+  let m = Mark::{ stroke_pt: 0, badge: plain_badge, lettering: plain_lettering, id: 1, tool: Oval, pts: [(0.0, 0.0), (200.0, 20.0)], color: 0L, size: 1, n: 0, words: "" }
   assert_false(mark_hit(m, 230.0, 10.0, 1.0, false))
   assert_false(mark_hit(m, 230.0, 10.0, 1.0, true))
   assert_true(mark_hit(m, 200.0, 10.0, 1.0, false))
@@ -1106,7 +1107,7 @@ fn erase_pen_segment(ax : Double, ay : Double, bx : Double, by : Double) -> Bool
       }
       continue
     }
-    let stroke_w = if m.tool == Highlighter { highlighter_pt(m.size) } else { line_pt(m.size) }
+    let stroke_w = mark_stroke(m)
     let hit_r = r + stroke_w * k / 2.0
     let (hit, runs) = split_pen_erased(m.pts, (ax, ay), (bx, by), hit_r)
     if !hit {
@@ -1156,7 +1157,7 @@ fn nudge_selected(dx : Double, dy : Double) -> Bool {
 }
 
 test "reshaped" {
-  let box = Mark::{ badge: plain_badge, lettering: plain_lettering, id: 1, tool: Box, pts: [(0.0, 0.0), (100.0, 100.0)], color: 0L, size: 1, n: 0, words: "" }
+  let box = Mark::{ stroke_pt: 0, badge: plain_badge, lettering: plain_lettering, id: 1, tool: Box, pts: [(0.0, 0.0), (100.0, 100.0)], color: 0L, size: 1, n: 0, words: "" }
   let b = reshaped(box, 1, 0, 150.0, -20.0)
   assert_true(b.pts.length() == 2 && b.pts[0].0 == 0.0 && b.pts[0].1 == -20.0 && b.pts[1].0 == 150.0 && b.pts[1].1 == 100.0)
   let line = Mark::{ ..box, tool: Line }
@@ -1186,10 +1187,8 @@ fn mark_box(m : Mark, k : Double) -> (Double, Double, Double, Double) {
       } else {
         (if m.tool == MosaicBrush {
           mosaic_brush_pt(m.size)
-        } else if m.tool == Highlighter {
-          highlighter_pt(m.size)
         } else {
-          line_pt(m.size)
+          mark_stroke(m)
         }) * k / 2.0
       }
       let mut x0 = m.pts[0].0

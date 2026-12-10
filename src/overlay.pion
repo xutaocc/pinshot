@@ -451,7 +451,7 @@ impl Eq for Mark {
 }
 
 fn same_mark(a : Mark, b : Mark) -> Bool {
-  if a.lettering != b.lettering || a.badge != b.badge || a.id != b.id || a.tool != b.tool || a.color != b.color || a.size != b.size || a.n != b.n || a.words != b.words || a.pts.length() != b.pts.length() {
+  if a.stroke_pt != b.stroke_pt || a.lettering != b.lettering || a.badge != b.badge || a.id != b.id || a.tool != b.tool || a.color != b.color || a.size != b.size || a.n != b.n || a.words != b.words || a.pts.length() != b.pts.length() {
     return false
   }
   for i, p in a.pts {
@@ -610,8 +610,8 @@ fn words_mark(b : view::View, m : Mark, k : Double) -> Unit {
   let f = words_frame(m, k)
   let size = words_font_size(m)
   if m.pts.length() == 2 {
-    let d = arrow_path(f.pointer_start(m.pts[1]), m.pts[1], 3.5 * k, k=k)
-    let _ = b.picture(view::Live::Is(Some(pixels::Vector::{ w: mon.v.w.to_double(), h: mon.v.h.to_double(), layers: [stroke_layer(d, m.color, 3.0 * k)] })))
+    let d = arrow_path(f.pointer_start(m.pts[1]), m.pts[1], mark_stroke(m) * k, k=k)
+    let _ = b.picture(view::Live::Is(Some(pixels::Vector::{ w: mon.v.w.to_double(), h: mon.v.h.to_double(), layers: [stroke_layer(d, m.color, mark_stroke(m) * 0.88 * k)] })))
   }
   let _ = b.lines_up(view::Live::Is(Some(view::Along::Start)))
   let _ = b.box(fn(t) {
@@ -1170,7 +1170,9 @@ fn press_up(x : Double, y : Double) -> Unit {
       marks.set(before)
       if moved {
         last_mark_tap.v = None
-        replace_mark(i, held_to(m, hx, hy, x0, y0, x, y))
+        let updated = held_to(m, hx, hy, x0, y0, x, y)
+        replace_mark(i, updated)
+        if m.tool == Words && hx == words_resize { remember_size(Words, words_font_size(updated).round().to_int()) }
       } else if hx == words_rotate {
         replace_mark(i, { ..m, lettering: { ..m.lettering, angle: m.lettering.angle + 1.5707963267948966 } })
       } else {

@@ -4,6 +4,7 @@ version = "1.0.47"
 license = "MIT"
 
 [dependencies]
+headless = { path = "../invar/packages/headless" }
 dmath = { path = "../invar/packages/dmath" }
 host = { path = "../invar/packages/host" }
 hostapi = { path = "../invar/packages/hostapi" }

@@ -24,7 +24,7 @@ fn test_mark(r : Rng, t : Tool) -> Mark {
   let y0 = r.double(-100.0, 1200.0).round()
   let x1 = if r.chance(10) { x0 } else { r.double(-100.0, 2000.0).round() }
   let y1 = if r.chance(10) { y0 } else { r.double(-100.0, 1200.0).round() }
-  Mark::{ badge: plain_badge, lettering: plain_lettering, id: r.int(1, 1000000), tool: t, pts: [(x0, y0), (x1, y1)], color: 0xD84A2FFFL, size: r.int(0, 2), n: 0, words: "" }
+  Mark::{ stroke_pt: 0, badge: plain_badge, lettering: plain_lettering, id: r.int(1, 1000000), tool: t, pts: [(x0, y0), (x1, y1)], color: 0xD84A2FFFL, size: r.int(0, 2), n: 0, words: "" }
 }
 
 test "marks: a mosaic or blur is picked by its edge with any tool, anywhere in it only with the move tool" {
@@ -112,7 +112,7 @@ test "marks: a line or pen stroke is one outline, a pen leaves out points it har
       pts.push(pts[0])
     }
     let t = if n % 3 == 0 { Line } else { Pen }
-    let m = Mark::{ badge: plain_badge, lettering: plain_lettering, id: n + 1, tool: t, pts, color: 0x2F80EDFFL, size, n: 0, words: "" }
+    let m = Mark::{ stroke_pt: 0, badge: plain_badge, lettering: plain_lettering, id: n + 1, tool: t, pts, color: 0x2F80EDFFL, size, n: 0, words: "" }
     let layers = mark_layers(m, k)
     if layers.length() != 1 {
       panic("a \{tool_glyph(t)} stroke drawn as \{layers.length()} layers (a seam where they meet)")
@@ -149,7 +149,7 @@ test "marks: a blur mark cuts one picture of the whole screen, the same picture 
     let x0 = r.double(-50.0, 300.0)
     let y0 = r.double(-50.0, 190.0)
     let m = Mark::{
-      badge: plain_badge, lettering: plain_lettering,
+      stroke_pt: 0, badge: plain_badge, lettering: plain_lettering,
       id: 1,
       tool: Blur,
       pts: [(x0, y0), (x0 + r.double(-120.0, 120.0), y0 + r.double(-90.0, 90.0))],
@@ -202,7 +202,7 @@ test "marks: a mosaic brush covers the same squares as checking every square aga
       y += r.double(-80.0, 80.0)
       pts.push((x, y))
     }
-    let m = Mark::{ badge: plain_badge, lettering: plain_lettering, id: 1, tool: MosaicBrush, pts, color: 0L, size, n: 0, words: "" }
+    let m = Mark::{ stroke_pt: 0, badge: plain_badge, lettering: plain_lettering, id: 1, tool: MosaicBrush, pts, color: 0L, size, n: 0, words: "" }
     let cell = dmax(2.0, (mosaic_pt(size) * k).round()).to_int()
     let rad = mosaic_brush_pt(size) * k / 2.0
     let half = cell.to_double() / 2.0

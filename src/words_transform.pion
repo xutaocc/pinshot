@@ -59,7 +59,7 @@ fn transform_words(m : Mark, handle : Int, x0 : Double, y0 : Double, x : Double,
   let dx = bx - ax
   let dy = by - ay
   let ratio = 1.0 + ((x - x0) * dx + (y - y0) * dy) / dmax(1.0, dx * dx + dy * dy)
-  let resized : Mark = { ..m, lettering: { ..m.lettering, font_size: clamp(words_font_size(m) * ratio, 8.0, 144.0) } }
+  let resized : Mark = { ..m, lettering: { ..m.lettering, font_size: clamp(words_font_size(m) * ratio, 5.0, 144.0) } }
   let (nx, ny) = words_frame(resized, k).corner(0)
   let pts = m.pts.copy()
   pts[0] = (pts[0].0 + ax - nx, pts[0].1 + ay - ny)
@@ -118,7 +118,7 @@ fn words_controls(layer : view::View) -> Unit {
               }
               pts.push(best)
             }
-            replace_mark(i, { ..m, pts, })
+            replace_mark(i, { ..m, pts, stroke_pt: settings.untracked().sizes.arrow })
           })
           tip_follows(btn, fn() { label }, view::Bottom)
         }

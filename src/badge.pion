@@ -12,7 +12,7 @@ fn badge_wheel(w : view::Wheel) -> Bool {
   if m.tool != Number || selected.untracked() != Some(m.id) { return false }
   let d = badge_diameter(m)
   let next = clampi((d * (if w.dy < 0.0 { 1.1 } else { 1.0 / 1.1 })).round().to_int(), 14, 128)
-  if next != d.to_int() { replace_mark(i, { ..m, badge: { ..m.badge, diameter: next } }) }
+  if next != d.to_int() { apply_annotation_size(Number, next) }
   true
 }
 
@@ -30,7 +30,7 @@ fn toggle_badge_pointer(i : Int, m : Mark, k : Double) -> Unit {
     } else { left }
     pts.push(tip)
   }
-  replace_mark(i, { ..m, pts, })
+  replace_mark(i, { ..m, pts, stroke_pt: settings.untracked().sizes.arrow })
 }
 
 fn badge_label(m : Mark) -> String {
@@ -53,11 +53,15 @@ fn selected_badge() -> Option[Mark] {
   None
 }
 
+fn badge_caption_font(m : Mark) -> Double {
+  if m.lettering.font_size > 0.0 { m.lettering.font_size } else { badge_diameter(m) * 0.54 }
+}
+
 fn badge_caption_box(m : Mark, k : Double) -> (Double, Double, Double, Double) {
   let (cx, cy) = m.pts[0]
   let d = badge_diameter(m) * k
   let left = cx + d * 0.655 + 4.0 * k
-  let size = badge_diameter(m) * 0.54
+  let size = badge_caption_font(m)
   let (width, height) = annotation_text_size(m, size)
   let top = cy - size * k * 0.65 - (height - (size * 1.3).round()) * k
   (left, top, left + (width + 2.0 * words_pad_x) * k, cy + d * 0.60 + k)
@@ -72,7 +76,7 @@ fn badge_caption_hit(m : Mark, x : Double, y : Double, k : Double) -> Bool {
 fn badge_caption(parent : view::View, m : Mark, k : Double) -> Unit {
   if m.words == "" { return }
   let (left, top, right, _) = badge_caption_box(m, k)
-  let size = badge_diameter(m) * 0.54
+  let size = badge_caption_font(m)
   let _ = parent.box(fn(b) {
     let _ = b.over_at(view::Live::Is((Some(left / k), Some(top / k), None, None))).width(view::Live::Is(Some((right - left) / k)))
     let _ = b.box(fn(t) {
