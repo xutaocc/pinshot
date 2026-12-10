@@ -150,6 +150,7 @@ fn make_en_words() -> Map[String, String] {
   m["再按一次右键放弃标注"] = "Right-click again to discard markup"
   m["细"] = "Thin"
   m["中"] = "Medium"
+  m["加粗"] = "Bold"
   m["字号"] = "Font size"
   m["标号直径"] = "Badge diameter"
   m["线宽"] = "Stroke width"

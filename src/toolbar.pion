@@ -122,7 +122,7 @@ let bar_height : Double = 40.0
 
 let style_height : Double = 36.0
 
-let bar_sub_max_h : Double = (style_height + 4.0) * 2.0
+let bar_sub_max_h : Double = (style_height + 4.0) * 3.0
 
 fn toolbar_scale() -> Double {
   let (left, _, right, _) = work_pt()
@@ -136,7 +136,8 @@ fn bar_anchor(n : view::View) -> (Double, Double, Bool) {
   if !(sel.get().is_some()) { return (0.0, 0.0, false) }
   match shown_whole(n) {
     Some(r) => {
-      let open_sub = (if styling() { style_height + 4.0 } else { 0.0 }) +
+      let open_sub = (if size_row_shown() { style_height + 4.0 } else { 0.0 }) +
+        (if styling() { style_height + 4.0 } else { 0.0 }) +
         (if beauty_on.get() { style_height + 4.0 } else { 0.0 })
       let scale = toolbar_scale()
       bar_anchor_at(r.right().to_double() / k, r.y.to_double() / k, r.bottom().to_double() / k, bar_width() * scale, open_sub * scale, work, scale=scale)
@@ -253,6 +254,9 @@ fn toolbar(stage : view::View) -> Unit {
       .laid_nowhere(view::Live::By(fn() { !bar_shown() }))
       col.show(fn() { is_up() && beauty_on.get() && !cap_text_on() }, leave=115.0, fn(slot) {
         dropdown_unfold(slot, style_height, beauty_row, upward=true)
+      })
+      col.show(fn() { is_up() && size_row_shown() && !cap_text_on() }, leave=115.0, fn(slot) {
+        dropdown_unfold(slot, style_height, annotation_size_row, upward=true)
       })
       col.show(fn() { is_up() && styling() && !cap_text_on() }, leave=115.0, fn(slot) {
         dropdown_unfold(slot, style_height, style_row, upward=true)
@@ -411,6 +415,9 @@ fn toolbar(stage : view::View) -> Unit {
       cap_text_error(col, is_up, false)
       col.show(fn() { !is_up() && styling() && !cap_text_on() }, leave=115.0, fn(slot) {
         dropdown_unfold(slot, style_height, style_row)
+      })
+      col.show(fn() { !is_up() && size_row_shown() && !cap_text_on() }, leave=115.0, fn(slot) {
+        dropdown_unfold(slot, style_height, annotation_size_row)
       })
       col.show(fn() { !is_up() && beauty_on.get() && !cap_text_on() }, leave=115.0, fn(slot) {
         dropdown_unfold(slot, style_height, beauty_row)
@@ -697,6 +704,7 @@ fn sub_tool_strip(left_slot : view::View, shown_grp : signals::Signal[Int]) -> U
       })
   }, at_once=true)
   left_slot.show(fn() { shown_grp.get() == 7 }, fn(slot) {
+    let _ = slot.over_at(view::Live::Is((Some(0.0), Some(0.0), None, None)))
     tool_group_button(slot, fn() { "words" }, fn() { "字母编号" }, fn() {
       match selected_badge() {
         Some(m) => m.badge.letters
@@ -828,7 +836,7 @@ fn style_row(row : view::View) -> Unit {
   let _ = row.box(fn(shell) {
     shell_ref.v = Some(shell)
     let _ = shell
-    .width(view::Live::By(fn() { Some(pill_w.shown(shell)) }))
+    .width(view::Live::By(fn() { Some(pill_w.shown(shell) - size_slot_saving()) }))
     .height(view::Live::Is(Some(style_height)))
     .radius(view::Live::Is(style_corner))
     .ground(view::Live::Is(0x18191DF7L))
@@ -839,7 +847,7 @@ fn style_row(row : view::View) -> Unit {
 
     let _ = shell.box(fn(clip) {
       let _ = clip
-      .width(view::Live::By(fn() { Some(pill_w.shown(clip)) }))
+      .width(view::Live::By(fn() { Some(pill_w.shown(clip) - size_slot_saving()) }))
       .height(view::Live::Is(Some(style_height)))
       .radius(view::Live::Is(style_corner))
       .clips(view::Live::Is(true))
@@ -860,13 +868,16 @@ fn style_row(row : view::View) -> Unit {
       let sz_w = 3.0 * 28.0 + 2.0 * bar_gap
       clip.pick(size_tool, fn(sz_grp, kind) {
         let _ = sz_grp
-        .width(view::Live::Is(Some(sz_w)))
+        .width(view::Live::By(fn() { Some(sz_w - size_slot_saving()) }))
         .height(view::Live::Is(Some(28.0)))
         .shrink(view::Live::Is(0.0))
         .row(view::Live::Is(true))
         .gap(view::Live::Is(bar_gap))
         .lines_up(view::Live::Is(Some(view::Along::Middle)))
-        if settings.untracked().sizes.value(kind) > 0 { numeric_size_control(sz_grp, kind); return }
+        if kind == Words {
+          tool_group_button(sz_grp, fn() { "bold" }, fn() { "加粗" }, active_bold, toggle_words_bold)
+        }
+        if settings.untracked().sizes.value(kind) > 0 { return }
         let sz_views : Map[Int, view::View] = Map::new()
         sliding_thumb(
           sz_grp,
@@ -1006,6 +1017,7 @@ fn glyph(name : String) -> pixels::Vector {
     pixels::Vector::{ w: 18.0, h: 18.0, layers }
   }
   match name {
+    "bold" => lines(["M5 2.5v13h5c5.5 0 5.5-6.5 0-6.5H5h4.5c5 0 5-6.5 0-6.5Z"])
     "select" =>
       pixels::Vector::{
         w: 18.0,

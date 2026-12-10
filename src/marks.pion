@@ -33,11 +33,12 @@ let badge_letters : signals::Signal[Bool] = signals::signal(false)
 
 #derive(Eq)
 struct Lettering {
+  bold : Bool
   angle : Double
   font_size : Double
 }
 
-let plain_lettering : Lettering = { angle: 0.0, font_size: 0.0 }
+let plain_lettering : Lettering = { bold: false, angle: 0.0, font_size: 0.0 }
 
 struct Mark {
   stroke_pt : Int
@@ -278,25 +279,39 @@ fn mark_layers(m : Mark, k : Double) -> Array[pixels::VectorPath] {
     }
     Arrow | Line => {
       let pts = line_samples(m)
-      let layers = mark_layers({ ..m, tool: Polyline, pts }, k)
-      if m.tool == Arrow {
-        let (bx, by) = pts[pts.length() - 1]
-        let (px, py) = pts[pts.length() - 2]
-        let dx = bx - px
-        let dy = by - py
-        let len = (dx * dx + dy * dy).sqrt()
-        let (ax, ay) = m.pts[0]
-        let head = dmin(w * 2.8 + 3.0 * k, ((bx - ax) * (bx - ax) + (by - ay) * (by - ay)).sqrt() * 0.42)
-        if len > 0.0 {
-          let ux = dx / len
-          let uy = dy / len
-          let x = bx - head * ux
-          let y = by - head * uy
-          let wing = head * 0.52
-          layers.push(fill_layer("M\{num(bx)} \{num(by)}L\{num(x - uy * wing)} \{num(y + ux * wing)}L\{num(x + uy * wing)} \{num(y - ux * wing)}Z", m.color))
-        }
+      if m.tool == Line { return mark_layers({ ..m, tool: Polyline, pts }, k) }
+      let tip = pts[pts.length() - 1]
+      let distance = fn(a : (Double, Double), b : (Double, Double)) {
+        let dx = b.0 - a.0
+        let dy = b.1 - a.1
+        (dx * dx + dy * dy).sqrt()
       }
-      layers
+      let mut length = 0.0
+      for i in 1..<pts.length() { length += distance(pts[i - 1], pts[i]) }
+      let mut remaining = dmin(w * 2.8 + 3.0 * k, length * 0.42)
+      // Trim along the sampled curve so the round end of the shaft stays inside the head.
+      let mut i = pts.length() - 1
+      while i > 0 {
+        let a = pts[i - 1]
+        let b = pts[i]
+        let span = distance(a, b)
+        if span > 0.0 && span >= remaining {
+          let t = remaining / span
+          let base = (b.0 + (a.0 - b.0) * t, b.1 + (a.1 - b.1) * t)
+          let wing_x = (tip.1 - base.1) * 0.52
+          let wing_y = (tip.0 - base.0) * 0.52
+          let shaft : Array[(Double, Double)] = []
+          for j in 0..<i { shaft.push(pts[j]) }
+          shaft.push(base)
+          let layers = mark_layers({ ..m, tool: Polyline, pts: shaft }, k)
+          layers[0] = { ..layers[0], width: dmin(w, distance(base, tip) * 0.7) }
+          layers.push(fill_layer("M\{num(tip.0)} \{num(tip.1)}L\{num(base.0 - wing_x)} \{num(base.1 + wing_y)}L\{num(base.0 + wing_x)} \{num(base.1 - wing_y)}Z", m.color))
+          return layers
+        }
+        remaining -= span
+        i -= 1
+      }
+      []
     }
     Polyline => {
       let path = StringBuilder::new()

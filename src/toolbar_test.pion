@@ -346,6 +346,11 @@ test "toolbar: text size changes while typing and stroke sizes carry over by too
   words_field.set("文字")
   t.run_shown(400.0)
   let (x, y, w, h) = t.get(view::Role::Slider, label=tr("字号")).rect
+  assert_true(w > 350.0)
+  let bold_button = t.get(view::Role::Button, label=tr("加粗")).rect
+  assert_true(bold_button.1 + bold_button.3 <= y)
+  t.click(view::Role::Button, label=tr("加粗"))
+  assert_true(words_open.untracked().is_some() && words_edit_bold.untracked())
   t.drag(x + 6.0, y + h / 2.0, x + w / 2.0, y + h / 2.0)
   t.run_shown(200.0)
   let size = words_edit_size.untracked()
@@ -353,7 +358,11 @@ test "toolbar: text size changes while typing and stroke sizes carry over by too
   t.wheel(x + w / 2.0, y + h / 2.0, -1.0)
   assert_true(words_edit_size.untracked() == size + 1.0)
   commit_words()
-  assert_true(words_font_size(marks.untracked()[0]) == size + 1.0)
+  assert_true(words_font_size(marks.untracked()[0]) == size + 1.0 && marks.untracked()[0].lettering.bold)
+  edit_mark_words(marks.untracked()[0])
+  toggle_words_bold()
+  commit_words()
+  assert_false(marks.untracked()[0].lettering.bold)
   let previous = new_mark(Pen, [(0.0, 0.0), (20.0, 20.0)])
   for pair in [(Number, 45), (Line, 13), (Box, 8), (Pen, 21), (Highlighter, 35)] {
     apply_annotation_size(pair.0, pair.1)

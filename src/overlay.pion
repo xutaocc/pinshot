@@ -625,7 +625,7 @@ fn words_mark(b : view::View, m : Mark, k : Double) -> Unit {
     .padding(view::Live::Is((words_pad_x, if m.n == 1 { 2.0 } else { 0.0 }, words_pad_x, if m.n == 1 { 2.0 } else { 0.0 })))
     let _ = t.box(fn(label) {
       let _ = label.width(view::Live::Is(Some(2.0 * f.hw / k - 2.0 * words_pad_x))).words_breaks(view::Live::Is(true))
-      .words(view::Live::Is(m.words), look=view::WordsLook::{ ..view::words_plain, size, weight: 400, line: (size * 1.3).round(), wrap: false })
+      .words(view::Live::Is(m.words), look=view::WordsLook::{ ..view::words_plain, size, weight: if m.lettering.bold { 700 } else { 400 }, line: (size * 1.3).round(), wrap: false })
       .ink(view::Live::Is(m.color))
     })
   })

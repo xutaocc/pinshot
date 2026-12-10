@@ -93,12 +93,32 @@ fn apply_annotation_size(t : Tool, value : Int) -> Unit {
   if draft.untracked() is Some(m) && m.tool == t { draft.set(Some(resize(m))) }
 }
 
+fn size_row_shown() -> Bool {
+  styling() && settings.get().sizes.value(size_tool()) > 0
+}
+
+fn size_slot_saving() -> Double {
+  let t = size_tool()
+  if settings.get().sizes.value(t) == 0 { return 0.0 }
+  3.0 * 28.0 + 2.0 * bar_gap - (if t == Words { bar_button } else { 0.0 })
+}
+
+fn annotation_size_row(panel : view::View) -> Unit {
+  panel.pick(size_tool, fn(row, t) {
+    if settings.untracked().sizes.value(t) > 0 { numeric_size_control(row, t) }
+  }, at_once=true)
+}
+
 fn numeric_size_control(row : view::View, t : Tool) -> Unit {
+  let width = bar_width()
+  let track_width = width - 68.0
   let (lo, hi) = size_range(t)
   let label = match t { Words => "字号"; Number => "标号直径"; _ => "线宽" }
   let preview : signals::Signal[Option[Int]] = signals::signal(None)
   let value = fn() { match preview.get() { Some(n) => n; None => current_annotation_size(t) } }
-  let _ = row.row(view::Live::Is(true)).gap(view::Live::Is(4.0)).lines_up(view::Live::Is(Some(view::Along::Middle)))
+  let _ = row.width(view::Live::Is(Some(width))).height(view::Live::Is(Some(style_height)))
+    .radius(view::Live::Is(style_corner)).ground(view::Live::Is(0x18191DF7L)).presses(view::Live::Is(true))
+    .padding(view::Live::Is((10.0, 0.0, 10.0, 0.0))).row(view::Live::Is(true)).gap(view::Live::Is(8.0)).lines_up(view::Live::Is(Some(view::Along::Middle)))
     .on_wheel_moves(fn(w) {
       if w.dy == 0.0 { return false }
       apply_annotation_size(t, value() + (if w.dy < 0.0 { 1 } else { -1 }))
@@ -108,13 +128,13 @@ fn numeric_size_control(row : view::View, t : Tool) -> Unit {
     min=lo.to_double(), max=hi.to_double(), step=1.0, focus_on_press=false,
     fn(v) { preview.set(Some(v.round().to_int())) },
     fn(track, _) {
-      let _ = track.width(view::Live::Is(Some(46.0))).height(view::Live::Is(Some(24.0)))
+      let _ = track.width(view::Live::Is(Some(track_width))).height(view::Live::Is(Some(24.0)))
       let _ = track.box(fn(rail) {
         let _ = rail.over_at(view::Live::Is((Some(0.0), Some(10.0), None, None)))
-          .width(view::Live::Is(Some(46.0))).height(view::Live::Is(Some(4.0))).radius(view::Live::Is(2.0)).ground(view::Live::Is(0x777980FFL))
+          .width(view::Live::Is(Some(track_width))).height(view::Live::Is(Some(4.0))).radius(view::Live::Is(2.0)).ground(view::Live::Is(0x777980FFL))
       })
       let _ = track.box(fn(knob) {
-        let _ = knob.over_at(view::Live::By(fn() { (Some(36.0 * (value() - lo).to_double() / (hi - lo).to_double()), Some(7.0), None, None) }))
+        let _ = knob.over_at(view::Live::By(fn() { (Some((track_width - 10.0) * (value() - lo).to_double() / (hi - lo).to_double()), Some(7.0), None, None) }))
           .width(view::Live::Is(Some(10.0))).height(view::Live::Is(Some(10.0))).radius(view::Live::Is(5.0)).ground(view::Live::Is(0xFFFFFFFFL))
       })
     }, thumb_room=10.0, on_commit=fn(v) { apply_annotation_size(t, v.round().to_int()); preview.set(None) })

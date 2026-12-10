@@ -288,3 +288,11 @@ test "bend handle follows the pointer on solid and dashed lines and arrows" {
     if kind == Arrow { assert_true(solid[1].d == dashed[1].d) }
   }
 }
+
+test "arrow shaft stops at the base of the filled head" {
+  let arrow = new_mark(Arrow, [(0.0, 0.0), (100.0, 0.0)])
+  let layers = mark_layers({ ..arrow, stroke_pt: 10, n: 0 }, 1.0)
+  assert_true(layers.length() == 2)
+  assert_eq(layers[0].d, "M0 0L69 0")
+  assert_true(str_has_prefix(layers[1].d, "M100 0L69 "))
+}

@@ -15,10 +15,32 @@ let words_target : signals::Ref[Option[Mark]] = signals::ref_new(None)
 
 let words_edit_size : signals::Signal[Double] = signals::signal(18.0)
 
+let words_bold : signals::Signal[Bool] = signals::signal(false)
+let words_edit_bold : signals::Signal[Bool] = signals::signal(false)
+
+fn active_bold() -> Bool {
+  if words_open.get().is_some() { return words_edit_bold.get() }
+  if selected.get() is Some(id) {
+    for m in marks.get() { if m.id == id && m.tool == Words { return m.lettering.bold } }
+  }
+  words_bold.get()
+}
+
+fn toggle_words_bold() -> Unit {
+  let bold = !active_bold()
+  words_bold.set(bold)
+  if words_open.untracked().is_some() { words_edit_bold.set(bold); return }
+  if selected.untracked() is Some(id) && mark_index(id) is Some(i) {
+    let m = marks.untracked()[i]
+    if m.tool == Words { replace_mark(i, { ..m, lettering: { ..m.lettering, bold } }) }
+  }
+}
+
 let words_field : ui::Field = ui::Field::new()
 
 fn open_words(x : Double, y : Double) -> Unit {
   words_target.v = None
+  words_edit_bold.set(words_bold.untracked())
   words_field.set("")
   words_edit_size.set(settings.untracked().sizes.font.to_double())
   let size = words_edit_size.untracked() * mon_scale.untracked()
@@ -38,6 +60,7 @@ fn edit_mark_words(m : Mark) -> Unit {
     (f.cx - f.hw, f.cy - f.hh)
   }
   words_edit_size.set(if m.tool == Number { badge_caption_font(m) } else { words_font_size(m) })
+  words_edit_bold.set(m.lettering.bold)
   words_target.v = Some(m)
   words_field.set(m.words)
   words_open.set(Some((left, top)))
@@ -93,16 +116,17 @@ fn commit_words() -> Unit {
           } else {
             let old_size = if m.tool == Number { badge_caption_font(m) } else { words_font_size(m) }
             let size = words_edit_size.untracked()
-            if m.words != text || old_size != size {
+            let bold = words_edit_bold.untracked()
+            if m.words != text || old_size != size || bold != m.lettering.bold {
               let style = if old_size == size { m.lettering } else { { ..m.lettering, font_size: size } }
-              replace_mark(i, { ..m, words: text, lettering: style })
+              replace_mark(i, { ..m, words: text, lettering: { ..style, bold } })
             }
           }
         }
       } else if text != "" {
         let k = mon_scale.untracked()
         let m = new_mark(Words, [(at.0 + words_pad_x * k, at.1)])
-        add_mark({ ..m, words: text, lettering: { ..m.lettering, font_size: words_edit_size.untracked() } })
+        add_mark({ ..m, words: text, lettering: { ..m.lettering, bold: words_edit_bold.untracked(), font_size: words_edit_size.untracked() } })
       }
       selected.set(None)
       last_mark_tap.v = None
@@ -117,20 +141,27 @@ fn annotation_text_layout(words : String, size : Double) -> ui::FieldLaid {
     min_lines: 1, max_lines: 1000000, trim: false }
 }
 
+fn annotation_text_width(words : String, size : Double, bold : Bool) -> Double {
+  if !bold { return annotation_text_layout(words, size).size(None).0 }
+  let mut width = 0.0
+  for line in words.split("\n") { width = dmax(width, ui::measure_text_width(line, size, weight=700)) }
+  width
+}
+
 fn annotation_text_size(m : Mark, size : Double) -> (Double, Double) {
   let natural = annotation_text_layout(m.words, size).size(None)
-  (natural.0.ceil() + 2.0, natural.1)
+  (annotation_text_width(m.words, size, m.lettering.bold).ceil() + 2.0, natural.1)
 }
 
 // Pan only the live editor when the caret reaches the physical display edge.
 fn words_editor_x(left : Double, screen_w : Double, size : Double, caret : Int) -> Double {
   let shown = words_field.composed_said()
   let room = screen_w - left - words_pad_x - 4.0
-  if annotation_text_layout(shown, size).size(None).0 <= room { return left }
+  if annotation_text_width(shown, size, words_edit_bold.get()) <= room { return left }
   let raw = words_field.text()
   let end = text::utf16_to_utf8_offset(raw, caret) + shown.length() - raw.length()
   let lines = str_slice_bytes(shown, 0, end).split("\n")
-  let advance = annotation_text_layout(lines[lines.length() - 1], size).size(None).0
+  let advance = annotation_text_width(lines[lines.length() - 1], size, words_edit_bold.get())
   left - dmax(0.0, advance - room)
 }
 
@@ -153,7 +184,7 @@ fn words_editor(layer : view::View) -> Unit {
       .width(view::Live::By(fn() {
         let text = words_field.composed_said()
         let measure = if text == "" { tr(if caption { "序号说明" } else { "输入文字" }) } else { text }
-        let natural = annotation_text_layout(measure, words_edit_size.get()).size(None).0.ceil() + 2.0
+        let natural = annotation_text_width(measure, words_edit_size.get(), words_edit_bold.get()).ceil() + 2.0
         Some(natural + words_pad_x * 2.0)
       }))
       .shrink(view::Live::Is(0.0))
@@ -164,6 +195,12 @@ fn words_editor(layer : view::View) -> Unit {
       }))
       .edge(view::Live::Is((1.0, 0x171717FFL)))
       .radius(view::Live::Is(3.0))
+      words_field.sets(fn(s) {
+        if words_edit_bold.get() && s != "" {
+          [ui::WordsSet::{ from: 0, to: text::utf8_to_utf16_offset(s, s.length()), weight: 700,
+            style: 0, color: 0L, ground: 0L, strike: false, leads: false }]
+        } else { [] }
+      })
       let node = ui::field(
         f,
         words_field,
