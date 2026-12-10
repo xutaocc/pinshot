@@ -33,11 +33,12 @@ let badge_letters : signals::Signal[Bool] = signals::signal(false)
 
 #derive(Eq)
 struct Lettering {
+  wrap_em : Double
   angle : Double
   font_size : Double
 }
 
-let plain_lettering : Lettering = { angle: 0.0, font_size: 0.0 }
+let plain_lettering : Lettering = { wrap_em: 0.0, angle: 0.0, font_size: 0.0 }
 
 struct Mark {
   lettering : Lettering

@@ -124,6 +124,12 @@ let style_height : Double = 36.0
 
 let bar_sub_max_h : Double = (style_height + 4.0) * 2.0
 
+fn toolbar_scale() -> Double {
+  let (left, _, right, _) = work_pt()
+  let requested = 1.0 + 0.25 * settings.get().toolbar_size.to_double()
+  dmin(requested, dmax(0.1, (right - left - 16.0) / bar_width()))
+}
+
 fn bar_anchor(n : view::View) -> (Double, Double, Bool) {
   let k = mon_scale.get()
   let work = work_pt()
@@ -132,7 +138,8 @@ fn bar_anchor(n : view::View) -> (Double, Double, Bool) {
     Some(r) => {
       let open_sub = (if styling() { style_height + 4.0 } else { 0.0 }) +
         (if beauty_on.get() { style_height + 4.0 } else { 0.0 })
-      bar_anchor_at(r.right().to_double() / k, r.y.to_double() / k, r.bottom().to_double() / k, bar_width(), open_sub, work)
+      let scale = toolbar_scale()
+      bar_anchor_at(r.right().to_double() / k, r.y.to_double() / k, r.bottom().to_double() / k, bar_width() * scale, open_sub * scale, work, scale=scale)
     }
     None => (0.0, 0.0, false)
   }
@@ -145,26 +152,28 @@ fn bar_anchor_at(
   w : Double,
   open_sub : Double,
   work : (Double, Double, Double, Double),
+  scale~ : Double = 1.0,
 ) -> (Double, Double, Bool) {
   let (wx0, wy0, wx1, wy1) = work
   let x = clamp(rx1 - w, wx0 + 8.0, dmax(wx0 + 8.0, wx1 - w - 8.0))
-  let my = if ry1 + 8.0 + bar_height <= wy1 - 4.0 {
+  let height = bar_height * scale
+  let my = if ry1 + 8.0 + height <= wy1 - 4.0 {
     dmax(ry1 + 8.0, wy0 + 4.0)
-  } else if ry0 - 8.0 - bar_height >= wy0 + 4.0 {
-    ry0 - 8.0 - bar_height
+  } else if ry0 - 8.0 - height >= wy0 + 4.0 {
+    ry0 - 8.0 - height
   } else {
-    clamp(ry1 - bar_height - 8.0, wy0 + 8.0, dmax(wy0 + 8.0, wy1 - bar_height - 8.0))
+    clamp(ry1 - height - 8.0, wy0 + 8.0, dmax(wy0 + 8.0, wy1 - height - 8.0))
   }
-  let need = dmax(style_height + 4.0, open_sub)
-  let no_room_below = my + bar_height + need > wy1 - 4.0
-  let bar_is_above_sel = my + bar_height <= ry0
+  let need = dmax((style_height + 4.0) * scale, open_sub)
+  let no_room_below = my + height + need > wy1 - 4.0
+  let bar_is_above_sel = my + height <= ry0
   let up = (no_room_below || bar_is_above_sel) && my >= wy0 + need + 4.0
   (x, my, up)
 }
 
 fn bar_place(n : view::View) -> (Double, Double) {
   let (x, my, up) = bar_anchor(n)
-  (x, if up { my - bar_sub_max_h } else { my })
+  (x, if up { my - bar_sub_max_h * toolbar_scale() } else { my })
 }
 
 fn pick_tool(which : Tool) -> Unit {
@@ -200,11 +209,9 @@ let toolbar_main_view : signals::Ref[Option[view::View]] = signals::ref_new(None
 fn toolbar_main_rect() -> Option[(Double, Double, Double, Double)] {
   match toolbar_main_view.v {
     Some(v) if v.alive() => {
-      let (x, y, w, h) = v.laid_window_now()
-      if w > 20.0 && h > 10.0 {
-        Some((x, y, w, h))
-      } else {
-        None
+      match v.tree.drawn_bounds(v.id()) {
+        Some(rect) if rect.2 > 20.0 && rect.3 > 10.0 => Some(rect)
+        _ => None
       }
     }
     _ => None
@@ -240,6 +247,7 @@ fn toolbar(stage : view::View) -> Unit {
       .height(view::Live::By(fn() { if is_up() { Some(bar_height + bar_sub_max_h) } else { None } }))
       .lies_along(view::Live::By(fn() { if is_up() { view::Lies::End } else { view::Lies::Start } }))
       .offset(view::Live::By(fn() { bar_place(col) }))
+      .scale(view::Live::By(toolbar_scale), about=view::Pivot::At(0.0, 0.0))
       .alpha(view::Live::By(fn() { bar_in.shown(col) }))
       .drawn_off(view::Live::By(fn() { (0.0, 4.0 * (1.0 - bar_in.shown(col))) }))
       .laid_nowhere(view::Live::By(fn() { !bar_shown() }))

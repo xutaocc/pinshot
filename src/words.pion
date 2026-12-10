@@ -14,14 +14,22 @@ let words_target : signals::Ref[Option[Mark]] = signals::ref_new(None)
 
 let words_field : ui::Field = ui::Field::new()
 
-let words_typed : signals::Signal[String] = signals::signal("")
+fn words_right(k : Double) -> Double {
+  match sel.get() { Some(r) => r.right().to_double() / k; None => mon.v.w.to_double() / k }
+}
+
+fn words_available(left : Double, k : Double) -> Double {
+  dmax(1.0, words_right(k) - left / k - 2.0 * words_pad_x - 2.0)
+}
 
 fn open_words(x : Double, y : Double) -> Unit {
   words_target.v = None
   words_field.set("")
-  words_typed.set("")
   let size = words_pt(size_now.untracked()) * mon_scale.untracked()
-  words_open.set(Some((x, y - size * 0.65)))
+  let k = mon_scale.untracked()
+  let left = match sel.untracked() { Some(r) => r.x.to_double() / k; None => 0.0 }
+  let start = clamp(x / k - words_pad_x, left, dmax(left, words_right(k) - 80.0))
+  words_open.set(Some((start * k, y - size * 0.65)))
 }
 
 let words_pad_x : Double = 6.0
@@ -37,8 +45,7 @@ fn edit_mark_words(m : Mark) -> Unit {
   }
   words_target.v = Some(m)
   words_field.set(m.words)
-  words_typed.set(m.words)
-  words_open.set(Some((clamp(left, 0.0, dmax(0.0, mon.v.w.to_double() - 140.0 * k)), top)))
+  words_open.set(Some((left, top)))
 }
 
 let last_words_tap : signals::Ref[(Int, Double, Double, Double)] = signals::ref_new((-1, 0.0, 0.0, 0.0))
@@ -82,25 +89,35 @@ fn commit_words() -> Unit {
           if text == "" && m.tool == Words {
             selected.set(Some(m.id))
             let _ = delete_selected()
-          } else if m.words != text { replace_mark(i, { ..m, words: text }) }
+          } else if m.words != text {
+            let size = if m.tool == Number { badge_diameter(m) * 0.54 } else { words_font_size(m) }
+            let limit = words_available(at.0, mon_scale.untracked()) / size
+            replace_mark(i, { ..m, words: text, lettering: { ..m.lettering, wrap_em: limit } })
+          }
         }
       } else if text != "" {
-        let m = new_mark(Words, [at])
-        add_mark({ ..m, words: text })
+        let k = mon_scale.untracked()
+        let m = new_mark(Words, [(at.0 + words_pad_x * k, at.1)])
+        add_mark({ ..m, words: text, lettering: { ..m.lettering, wrap_em: words_available(at.0, k) / words_font_size(m) } })
       }
     }
     None => ()
   }
 }
 
-/// The text box's width for `text` at `size` points: its longest line's characters (not UTF-8 bytes) wide, at least 120.
-fn words_box_w(text : String, size : Double) -> Double {
-  let mut longest = 0
-  for l in text.split("\n") {
-    let n = str_chars(l).length()
-    if n > longest { longest = n }
-  }
-  dmax(120.0, longest.to_double() * size * 1.05 + size * 2.0)
+// Measure with the same shaping, line height and wrapping as the editor.
+fn annotation_text_layout(words : String, size : Double) -> ui::FieldLaid {
+  ui::FieldLaid::{ words: words, font_size: size, line: (size * 1.3).round(), text_line: 0.0,
+    min_lines: 1, max_lines: 1000000, trim: false }
+}
+
+fn annotation_text_size(m : Mark, size : Double) -> (Double, Double) {
+  let layout = annotation_text_layout(m.words, size)
+  let natural = layout.size(None)
+  let width = natural.0.ceil() + 2.0
+  let limit = m.lettering.wrap_em * size
+  if limit <= 0.0 || width <= limit { return (width, natural.1) }
+  (limit, layout.size(Some(limit)).1)
 }
 
 fn words_editor(layer : view::View) -> Unit {
@@ -119,13 +136,16 @@ fn words_editor(layer : view::View) -> Unit {
       let _ = f
       .offset(view::Live::By(fn() {
         match words_open.get() {
-          Some((x, y)) => (x / k - 3.0, y / k - 2.0)
+          Some((x, y)) => (x / k, y / k - 2.0)
           None => (0.0, 0.0)
         }
       }))
       .width(view::Live::By(fn() {
-        let left = match words_open.get() { Some(at) => at.0 / k; None => 0.0 }
-        Some(dmin(words_box_w(words_typed.get(), size), dmax(1.0, mon.v.w.to_double() / k - left)))
+        let left = match words_open.get() { Some(at) => at.0; None => 0.0 }
+        let text = words_field.composed_said()
+        let measure = if text == "" { tr(if caption { "序号说明" } else { "输入文字" }) } else { text }
+        let natural = annotation_text_layout(measure, size).size(None).0.ceil() + 2.0
+        Some(dmin(natural, words_available(left, k)) + words_pad_x * 2.0)
       }))
       .padding(view::Live::Is((words_pad_x, 2.0, words_pad_x, 2.0)))
       .ground(view::Live::By(fn() {
@@ -146,7 +166,6 @@ fn words_editor(layer : view::View) -> Unit {
         caret_color=color,
         enter_sends=true,
         submitted=fn(_) { commit_words() },
-        edited=fn(t) { words_typed.set(t) },
       )
       ignore(node)
       words_field.focus()

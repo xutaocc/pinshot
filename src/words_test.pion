@@ -1,31 +1,23 @@
-test "words: the text box is as wide as its longest line's characters, whatever their bytes" {
-  let pool = ["a", "W", "你", "好", "é", "🙂", "ｱ", "1", " ", "한"]
-  let r = rng(89)
-  for _ in 0..<1500 {
-    let size = r.double(8.0, 96.0)
-    let lines = r.int(1, 4)
-    let sb = StringBuilder::new()
-    let plain = StringBuilder::new()
-    for l in 0..<lines {
-      if l > 0 {
-        sb.write_char('\n')
-        plain.write_char('\n')
-      }
-      for _ in 0..<r.int(0, 40) {
-        sb.write_string(pool[r.int(0, pool.length() - 1)])
-        plain.write_char('a')
-      }
-    }
-    let w = words_box_w(sb.to_string(), size)
-    let want = words_box_w(plain.to_string(), size)
-    if (w - want).abs() > 1.0e-9 {
-      panic("'\{sb.to_string()}' at \{size} pt: \{w} wide, its ASCII twin \{want}")
-    }
-    if w < 120.0 {
-      panic("text box narrower than 120: \{w}")
-    }
-  }
-  assert_true(words_box_w("", 20.0) == 120.0)
+test "text annotation uses measured advances and wraps long digit runs inside the selection" {
+  let t = overlay_tester()
+  let k = mon_scale.untracked()
+  sel.set(Some(Rect::{ x: 100, y: 100, w: 600, h: 600 }))
+  open_words(490.0, 250.0)
+  let digits = "11111111111111111111111111111111111111111111111111111111111111"
+  words_field.set(digits)
+  commit_words()
+  let m = marks.untracked()[0]
+  let f = words_frame(m, k)
+  assert_true(f.cx + f.hw <= 700.0 && m.words == digits)
+  t.run_shown(100.0)
+  let lines = t.lines_of(digits)
+  assert_true(lines.length() > 1 && lines.join("") == digits)
+  let single = words_frame({ ..m, words: "1" }, k)
+  assert_true(single.hw < f.hw && single.hh < f.hh)
+  edit_mark_words(m)
+  assert_true(words_field.text() == digits)
+  commit_words()
+  overlay_tester_done(t)
 }
 
 test "words: rotated multiline text moves, scales and retains an adjustable pointer" {

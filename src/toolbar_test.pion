@@ -220,7 +220,7 @@ test "toolbar: every sub-tool and colour button in the style row takes a click" 
         Some(p) => p
         None => panic("no sub-tool strip")
       }
-      let (x, y, w, h) = items[i].laid_window_now()
+      guard root.tree.drawn_bounds(items[i].id()) is Some((x, y, w, h)) else { panic("missing sub-tool") }
       t.tap(x + w / 2.0, y + h / 2.0)
       t.run_shown(200.0)
       if tool.untracked() != g[i] {
@@ -256,7 +256,7 @@ test "toolbar: every sub-tool and colour button in the style row takes a click" 
     let (c, b) = sw
     color_now.set(if c == colors[0] { colors[1] } else { colors[0] })
     t.run_shown(150.0)
-    let (x, y, w, h) = b.laid_window_now()
+    guard root.tree.drawn_bounds(b.id()) is Some((x, y, w, h)) else { panic("missing swatch") }
     t.tap(x + w / 2.0, y + h / 2.0)
     t.run_shown(150.0)
     if color_now.untracked() != c {

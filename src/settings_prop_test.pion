@@ -30,6 +30,8 @@ fn gen_settings(r : Rng) -> Settings {
     ask_where: r.percent(50),
     save_dir: nonempty(gen_text(r)),
     keep_copies: r.percent(50),
+    control_size: r.int(0, 2),
+    toolbar_size: r.int(0, 2),
     capture_keep: r.percent(50),
     language: r.int(0, 2),
     sound: r.percent(50),

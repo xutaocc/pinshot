@@ -40,7 +40,7 @@ fn work_pt() -> (Double, Double, Double, Double) {
 }
 
 fn handle_at(r : Rect, x : Double, y : Double) -> Option[(Int, Int)] {
-  let reach = 6.0 * mon_scale.untracked()
+  let reach = 6.0 * control_scale() * mon_scale.untracked()
   let x0 = r.x.to_double()
   let y0 = r.y.to_double()
   let x1 = r.right().to_double()
@@ -177,7 +177,7 @@ fn chrome_picture(c : view::View) -> Option[pixels::Vector] {
         layers.push(stroke_layer(frame_r, 0x00000078L, casing_w))
         layers.push(stroke_layer(frame_r, 0xFFFFFFF2L, line))
         if !(hand.get() is Marking) && !cap_text_on() {
-          let bl = clamp(dmin(fw, fh) * 0.16, 8.0 * k, 15.0 * k)
+          let bl = clamp(dmin(fw, fh) * 0.16, 8.0 * k, 15.0 * k) * control_scale()
           let bw = dmax(2.5, (3.2 * k).round())
           let b_case = bw + dmax(2.0, (2.4 * k).round())
           let (rr, cc) = if cr > 0.5 { superellipse_params(fw, fh, cr) } else { (0.0, 0.0) }
@@ -203,8 +203,8 @@ fn chrome_picture(c : view::View) -> Option[pixels::Vector] {
           layers.push(stroke_layer(crn, 0x00000080L, b_case))
           layers.push(stroke_layer(crn, 0xFFFFFFFFL, bw))
 
-          let plen = (14.0 * k).round()
-          let pthk = dmax(3.0, (3.4 * k).round())
+          let plen = (14.0 * control_scale() * k).round()
+          let pthk = dmax(3.0, (3.4 * control_scale() * k).round())
           let pcase = dmax(1.0, (1.2 * k).round())
           let min_side = dmax(54.0 * k, ext * 2.0 + plen + 12.0 * k)
           let mx = (fx0 + fx1) / 2.0
@@ -606,8 +606,8 @@ fn words_mark(b : view::View, m : Mark, k : Double) -> Unit {
     .radius(view::Live::Is(3.0))
     .padding(view::Live::Is((words_pad_x, if m.n == 1 { 2.0 } else { 0.0 }, words_pad_x, if m.n == 1 { 2.0 } else { 0.0 })))
     let _ = t.box(fn(label) {
-      let _ = label.words_breaks(view::Live::Is(true))
-      .words(view::Live::Is(m.words), look=view::WordsLook::{ ..view::words_plain, size, weight: 400, line: (size * 1.3).round(), wrap: false })
+      let _ = label.width(view::Live::Is(Some(2.0 * f.hw / k - 2.0 * words_pad_x))).words_breaks(view::Live::Is(true))
+      .words(view::Live::Is(m.words), look=view::WordsLook::{ ..view::words_plain, size, weight: 400, line: (size * 1.3).round(), wrap: true })
       .ink(view::Live::Is(m.color))
     })
   })
@@ -832,13 +832,13 @@ fn held_to(m : Mark, hx : Int, hy : Int, x0 : Double, y0 : Double, x : Double, y
 
 fn selected_handle_at(x : Double, y : Double) -> Option[(Int, Int, Int)] {
   guard selected.get() is Some(id) && mark_index(id) is Some(i) else { return None }
-  let reach = 7.0 * mon_scale.untracked()
+  let reach = 7.0 * control_scale() * mon_scale.untracked()
   let m = marks.untracked()[i]
   if m.tool == Words {
     let f = words_frame(m, mon_scale.untracked())
     for h in [words_rotate, words_resize] {
       let (px, py) = f.corner(if h == words_rotate { 0 } else { 3 })
-      if (x - px).abs() <= 8.0 * mon_scale.untracked() && (y - py).abs() <= 8.0 * mon_scale.untracked() {
+      if (x - px).abs() <= 8.0 * control_scale() * mon_scale.untracked() && (y - py).abs() <= 8.0 * control_scale() * mon_scale.untracked() {
         return Some((i, h, h))
       }
     }
@@ -1442,15 +1442,16 @@ fn picked_picture() -> Option[pixels::Vector] {
     let pad = 4.0 * k
     layers.push(stroke_layer(rect_path(x0 - pad, y0 - pad, x1 - x0 + pad * 2.0, y1 - y0 + pad * 2.0), accent, k))
   }
+  let handle_unit = k * control_scale()
   for h in handles {
     let (index, _, x, y) = h
     if (m.tool == Line || m.tool == Arrow) && index < 2 {
-      layers.push(fill_layer(rect_path(x - 4.0 * k, y - 4.0 * k, 8.0 * k, 8.0 * k), accent))
-      layers.push(fill_layer(rect_path(x - 3.0 * k, y - 3.0 * k, 6.0 * k, 6.0 * k), 0xFFFFFFFFL))
+      layers.push(fill_layer(rect_path(x - 4.0 * handle_unit, y - 4.0 * handle_unit, 8.0 * handle_unit, 8.0 * handle_unit), accent))
+      layers.push(fill_layer(rect_path(x - 3.0 * handle_unit, y - 3.0 * handle_unit, 6.0 * handle_unit, 6.0 * handle_unit), 0xFFFFFFFFL))
       continue
     }
-    layers.push(fill_layer(circle_path(x, y, 5.0 * k), accent))
-    layers.push(fill_layer(circle_path(x, y, 3.5 * k), 0xFFFFFFFFL))
+    layers.push(fill_layer(circle_path(x, y, 5.0 * handle_unit), accent))
+    layers.push(fill_layer(circle_path(x, y, 3.5 * handle_unit), 0xFFFFFFFFL))
   }
   Some(pixels::Vector::{ w: mon.v.w.to_double(), h: mon.v.h.to_double(), layers })
 }
