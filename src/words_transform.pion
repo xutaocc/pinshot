@@ -69,7 +69,7 @@ fn transform_words(m : Mark, handle : Int, x0 : Double, y0 : Double, x : Double,
 fn words_controls(layer : view::View) -> Unit {
   layer.pick(fn() -> Option[Mark] {
     if !(hand.get() is Free) || words_open.get().is_some() { return None }
-    guard selected.get() is Some(id) else { return None }
+    guard control_mark_id() is Some(id) else { return None }
     for m in marks.get() { if m.id == id && m.tool == Words { return Some(m) } }
     None
   }, fn(b, picked) {
@@ -78,9 +78,10 @@ fn words_controls(layer : view::View) -> Unit {
     let f = words_frame(m, k)
     let _ = b.over(view::Live::Is(true))
     let z = control_scale()
-    for slot in 0..<4 {
-      let (x, y) = f.corner(slot)
-      let label = ["旋转文字", "删除文字", if m.pts.length() == 1 { "添加指针" } else { "移除指针" }, "缩放文字"][slot]
+    for slot in 0..<5 {
+      let (x, y) = if slot == 4 { f.point(0.0, f.hh + 12.0 * z * k) } else { f.corner(slot) }
+      let button = slot == 1 || slot == 2 || slot == 4
+      let label = ["旋转文字", "删除文字", if m.pts.length() == 1 { "添加指针" } else { "移除指针" }, "缩放文字", "编辑文字"][slot]
       let _ = b.box(fn(btn) {
         let _ = btn.over_at(view::Live::Is((Some(x / k - 8.0 * z), Some(y / k - 8.0 * z), None, None)))
         .width(view::Live::Is(Some(16.0 * z))).height(view::Live::Is(Some(16.0 * z)))
@@ -88,16 +89,18 @@ fn words_controls(layer : view::View) -> Unit {
         .takes(fn(w, h, _) { [(0.0, 0.0, w, h)] })
         .edge(view::Live::Is((1.0, 0xFFFFFFFFL))).radius(view::Live::Is(3.0))
         .lines_up(view::Live::Is(Some(view::Along::Middle))).lies_along(view::Live::Is(view::Lies::Middle))
-        .presses(view::Live::Is(slot == 1 || slot == 2))
+        .presses(view::Live::Is(button))
         let _ = btn.box(fn(t) {
-          let _ = t.words(view::Live::Is(["⟳", "×", "↗", "↘"][slot]), look=view::WordsLook::{ ..view::words_plain, size: 12.0 * z, weight: 700, line: 14.0 * z }).ink(view::Live::Is(0xFFFFFFFFL))
+          let _ = t.words(view::Live::Is(["⟳", "×", "↗", "↘", "A"][slot]), look=view::WordsLook::{ ..view::words_plain, size: 12.0 * z, weight: 700, line: 14.0 * z }).ink(view::Live::Is(0xFFFFFFFFL))
         })
-        if slot == 1 || slot == 2 {
+        if button {
           let _ = btn.cursor(view::Live::Is(Some(view::Cursor::Hand)))
           .says(view::Live::By(fn() { Some(view::said(view::Role::Button, label=tr(label))) }))
           .on_press(fn() {
             guard mark_index(m.id) is Some(i) else { return }
+            selected.set(Some(m.id))
             if slot == 1 { let _ = delete_selected(); return }
+            if slot == 4 { edit_mark_words(m); return }
             let pts = [m.pts[0]]
             if m.pts.length() == 1 {
               let extension = 34.0 * k

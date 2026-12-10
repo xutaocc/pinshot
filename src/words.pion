@@ -1,6 +1,6 @@
 import "signals"
-import "ui"
 import "text"
+import "ui"
 import "view"
 
 let words_open : signals::Signal[Option[(Double, Double)]] = signals::signal_by(None, same=fn(a, b) {
@@ -15,22 +15,12 @@ let words_target : signals::Ref[Option[Mark]] = signals::ref_new(None)
 
 let words_field : ui::Field = ui::Field::new()
 
-fn words_right(k : Double) -> Double {
-  match sel.get() { Some(r) => r.right().to_double() / k; None => mon.v.w.to_double() / k }
-}
-
-fn words_available(left : Double, k : Double) -> Double {
-  dmax(1.0, words_right(k) - left / k - 2.0 * words_pad_x - 2.0)
-}
-
 fn open_words(x : Double, y : Double) -> Unit {
   words_target.v = None
   words_field.set("")
   let size = words_pt(size_now.untracked()) * mon_scale.untracked()
   let k = mon_scale.untracked()
-  let left = match sel.untracked() { Some(r) => r.x.to_double() / k; None => 0.0 }
-  let start = clamp(x / k - words_pad_x, left, dmax(left, words_right(k) - 80.0))
-  words_open.set(Some((start * k, y - size * 0.65)))
+  words_open.set(Some((x - words_pad_x * k, y - size * 0.65)))
 }
 
 let words_pad_x : Double = 6.0
@@ -80,7 +70,7 @@ fn tap_mark_words(m : Mark, x : Double, y : Double) -> Unit {
 fn commit_words() -> Unit {
   match words_open.untracked() {
     Some(at) => {
-      let raw = words_field.text()
+      let raw = words_field.commit_composing()
       let text = if raw.trim() == "" { "" } else { raw }
       words_open.set(None)
       if words_target.v is Some(target) {
@@ -91,15 +81,13 @@ fn commit_words() -> Unit {
             selected.set(Some(m.id))
             let _ = delete_selected()
           } else if m.words != text {
-            let size = if m.tool == Number { badge_diameter(m) * 0.54 } else { words_font_size(m) }
-            let limit = words_available(at.0, mon_scale.untracked()) / size
-            replace_mark(i, { ..m, words: text, lettering: { ..m.lettering, wrap_em: limit } })
+            replace_mark(i, { ..m, words: text })
           }
         }
       } else if text != "" {
         let k = mon_scale.untracked()
         let m = new_mark(Words, [(at.0 + words_pad_x * k, at.1)])
-        add_mark({ ..m, words: text, lettering: { ..m.lettering, wrap_em: words_available(at.0, k) / words_font_size(m) } })
+        add_mark({ ..m, words: text })
       }
     }
     None => ()
@@ -112,49 +100,21 @@ fn annotation_text_layout(words : String, size : Double) -> ui::FieldLaid {
     min_lines: 1, max_lines: 1000000, trim: false }
 }
 
-// Break at the last complete glyph cluster that fits. The newlines in this
-// projection belong to the drawing only; the editable string keeps its own breaks.
-fn annotation_display_text(m : Mark, size : Double) -> String {
-  let limit = m.lettering.wrap_em * size
-  if limit <= 0.0 { return m.words }
-  let rows : Array[String] = []
-  for paragraph in m.words.split("\n") {
-    if annotation_text_layout(paragraph, size).size(None).0 <= limit {
-      rows.push(paragraph)
-      continue
-    }
-    let edges = text::graphemes_utf8(paragraph)
-    let mut start = 0
-    while start + 1 < edges.length() {
-      let fits = fn(end : Int) {
-        let row = str_slice_bytes(paragraph, edges[start], edges[end])
-        annotation_text_layout(row, size).size(None).0 <= limit
-      }
-      let mut last = start + 1
-      let mut end = last
-      // Probe locally so narrow boxes and long pasted paragraphs stay inexpensive.
-      while end < edges.length() - 1 {
-        end = clampi(start + 2 * (last - start), last + 1, edges.length() - 1)
-        if !fits(end) { break }
-        last = end
-      }
-      while last + 1 < end {
-        let mid = last + (end - last) / 2
-        if fits(mid) { last = mid } else { end = mid }
-      }
-      rows.push(str_slice_bytes(paragraph, edges[start], edges[last]))
-      start = last
-    }
-  }
-  rows.join("\n")
+fn annotation_text_size(m : Mark, size : Double) -> (Double, Double) {
+  let natural = annotation_text_layout(m.words, size).size(None)
+  (natural.0.ceil() + 2.0, natural.1)
 }
 
-fn annotation_text_size(m : Mark, size : Double) -> (Double, Double) {
-  let shown = annotation_display_text(m, size)
-  let natural = annotation_text_layout(shown, size).size(None)
-  let width = natural.0.ceil() + 2.0
-  let limit = m.lettering.wrap_em * size
-  (if limit > 0.0 { dmin(limit, width) } else { width }, natural.1)
+// Pan only the live editor when the caret reaches the physical display edge.
+fn words_editor_x(left : Double, screen_w : Double, size : Double, caret : Int) -> Double {
+  let shown = words_field.composed_said()
+  let room = screen_w - left - words_pad_x - 4.0
+  if annotation_text_layout(shown, size).size(None).0 <= room { return left }
+  let raw = words_field.text()
+  let end = text::utf16_to_utf8_offset(raw, caret) + shown.length() - raw.length()
+  let lines = str_slice_bytes(shown, 0, end).split("\n")
+  let advance = annotation_text_layout(lines[lines.length() - 1], size).size(None).0
+  left - dmax(0.0, advance - room)
 }
 
 fn words_editor(layer : view::View) -> Unit {
@@ -170,26 +130,27 @@ fn words_editor(layer : view::View) -> Unit {
         None => words_pt(size_now.untracked())
       }
       let color = match target { Some(m) => m.color; None => color_now.untracked() }
+      let caret = signals::signal(words_field.caret())
       let _ = f
       .offset(view::Live::By(fn() {
         match words_open.get() {
-          Some((x, y)) => (x / k, y / k - 2.0)
+          Some((x, y)) => (words_editor_x(x / k, mon.v.w.to_double() / k, size, caret.get()), y / k - 2.0)
           None => (0.0, 0.0)
         }
       }))
       .width(view::Live::By(fn() {
-        let left = match words_open.get() { Some(at) => at.0; None => 0.0 }
         let text = words_field.composed_said()
         let measure = if text == "" { tr(if caption { "序号说明" } else { "输入文字" }) } else { text }
         let natural = annotation_text_layout(measure, size).size(None).0.ceil() + 2.0
-        Some(dmin(natural, words_available(left, k)) + words_pad_x * 2.0)
+        Some(natural + words_pad_x * 2.0)
       }))
+      .shrink(view::Live::Is(0.0))
       .padding(view::Live::Is((words_pad_x, 2.0, words_pad_x, 2.0)))
       .ground(view::Live::By(fn() {
         let backed = match target { Some(m) => caption || m.n == 1; None => words_backed.get() }
         if backed { 0xFFFFFFFFL } else { 0x0000004DL }
       }))
-      .edge(view::Live::Is((1.0, 0xFFFFFFB3L)))
+      .edge(view::Live::Is((1.0, 0x171717FFL)))
       .radius(view::Live::Is(3.0))
       let node = ui::field(
         f,
@@ -201,11 +162,14 @@ fn words_editor(layer : view::View) -> Unit {
         color=color,
         placeholder_color=0x808080FFL,
         caret_color=color,
-        enter_sends=true,
-        submitted=fn(_) { commit_words() },
+        enter_sends=false,
+        command_sends=false,
+        edit=fn(change) { caret.set(change.selection.1) },
       )
-      ignore(node)
       words_field.focus()
+      node.reacts(fn() { words_field.focused() }, at_start=false, fn(focused) {
+        if !focused && words_open.untracked().is_some() { commit_words() }
+      })
     })
   }, at_once=true)
 }

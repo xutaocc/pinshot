@@ -33,12 +33,11 @@ let badge_letters : signals::Signal[Bool] = signals::signal(false)
 
 #derive(Eq)
 struct Lettering {
-  wrap_em : Double
   angle : Double
   font_size : Double
 }
 
-let plain_lettering : Lettering = { wrap_em: 0.0, angle: 0.0, font_size: 0.0 }
+let plain_lettering : Lettering = { angle: 0.0, font_size: 0.0 }
 
 struct Mark {
   lettering : Lettering
@@ -153,6 +152,7 @@ fn number_pt(size : Int) -> Double {
 }
 
 fn reset_marks() -> Unit {
+  hover_mark.set(None)
   marks.set([])
   draft.set(None)
   selected.set(None)

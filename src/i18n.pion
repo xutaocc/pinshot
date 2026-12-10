@@ -31,6 +31,7 @@ fn make_en_words() -> Map[String, String] {
   m["不透明白底"] = "Opaque white background"
   m["旋转文字"] = "Rotate text"
   m["删除文字"] = "Delete text"
+  m["编辑文字"] = "Edit text"
   m["缩放文字"] = "Resize text"
   m["编号加一"] = "Increase number"
   m["编号减一"] = "Decrease number"
