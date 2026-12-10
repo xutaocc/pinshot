@@ -241,6 +241,7 @@ fn toolbar(stage : view::View) -> Unit {
           bar_in.put(0.0)
         }
       })
+      col.reacts(size_tool, at_start=false, fn(_) { expanded_size_tool.set(None) })
       let is_up = fn() { bar_anchor(col).2 }
       let _ = col
       .gap(view::Live::Is(4.0))
@@ -877,7 +878,7 @@ fn style_row(row : view::View) -> Unit {
         if kind == Words {
           tool_group_button(sz_grp, fn() { "bold" }, fn() { "加粗" }, active_bold, toggle_words_bold)
         }
-        if settings.untracked().sizes.value(kind) > 0 { return }
+        if settings.untracked().sizes.value(kind) > 0 { size_toggle(sz_grp, kind); return }
         let sz_views : Map[Int, view::View] = Map::new()
         sliding_thumb(
           sz_grp,

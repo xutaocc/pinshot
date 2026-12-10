@@ -151,6 +151,7 @@ fn make_en_words() -> Map[String, String] {
   m["细"] = "Thin"
   m["中"] = "Medium"
   m["加粗"] = "Bold"
+  m["预设尺寸"] = "Size presets"
   m["字号"] = "Font size"
   m["标号直径"] = "Badge diameter"
   m["线宽"] = "Stroke width"

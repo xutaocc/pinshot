@@ -154,6 +154,7 @@ fn number_pt(size : Int) -> Double {
 }
 
 fn reset_marks() -> Unit {
+  expanded_size_tool.set(None)
   last_mark_tap.v = None
   marks.set([])
   draft.set(None)

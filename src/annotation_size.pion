@@ -93,14 +93,38 @@ fn apply_annotation_size(t : Tool, value : Int) -> Unit {
   if draft.untracked() is Some(m) && m.tool == t { draft.set(Some(resize(m))) }
 }
 
+let expanded_size_tool : signals::Signal[Option[Tool]] = signals::signal(None)
+let size_toggle_width : Double = 104.0
+
+fn annotation_size_label(t : Tool) -> String {
+  match t { Words => "字号"; Number => "标号直径"; _ => "线宽" }
+}
+
 fn size_row_shown() -> Bool {
-  styling() && settings.get().sizes.value(size_tool()) > 0
+  styling() && expanded_size_tool.get() == Some(size_tool())
 }
 
 fn size_slot_saving() -> Double {
   let t = size_tool()
   if settings.get().sizes.value(t) == 0 { return 0.0 }
-  3.0 * 28.0 + 2.0 * bar_gap - (if t == Words { bar_button } else { 0.0 })
+  3.0 * 28.0 + 2.0 * bar_gap - size_toggle_width - (if t == Words { bar_button + bar_gap } else { 0.0 })
+}
+
+fn size_toggle(row : view::View, t : Tool) -> Unit {
+  let _ = row.box(fn(btn) {
+    let _ = btn.width(view::Live::Is(Some(size_toggle_width))).height(view::Live::Is(Some(26.0)))
+      .radius(view::Live::Is(6.0)).ground(view::Live::Is(0xFFFFFF24L))
+      .lines_up(view::Live::Is(Some(view::Along::Middle))).lies_along(view::Live::Is(view::Lies::Middle))
+      .presses(view::Live::Is(true)).cursor(view::Live::Is(Some(view::Cursor::Hand)))
+      .says(view::Live::By(fn() { Some(view::said(view::Role::Button, label=tr(annotation_size_label(t)),
+        value=current_annotation_size(t).to_string(), expanded=expanded_size_tool.get() == Some(t))) }))
+      .on_press(fn() { expanded_size_tool.set(if expanded_size_tool.untracked() == Some(t) { None } else { Some(t) }) })
+    let _ = btn.box(fn(v) {
+      let _ = v.words(view::Live::By(fn() {
+        tr(annotation_size_label(t)) + " " + current_annotation_size(t).to_string() + (if expanded_size_tool.get() == Some(t) { " ▴" } else { " ▾" })
+      }), look=view::WordsLook::{ ..view::words_plain, size: 12.0, line: 16.0, wrap: false }).ink(view::Live::Is(0xFFFFFFFFL))
+    })
+  })
 }
 
 fn annotation_size_row(panel : view::View) -> Unit {
@@ -113,7 +137,7 @@ fn numeric_size_control(row : view::View, t : Tool) -> Unit {
   let width = bar_width()
   let track_width = width - 68.0
   let (lo, hi) = size_range(t)
-  let label = match t { Words => "字号"; Number => "标号直径"; _ => "线宽" }
+  let label = annotation_size_label(t)
   let preview : signals::Signal[Option[Int]] = signals::signal(None)
   let value = fn() { match preview.get() { Some(n) => n; None => current_annotation_size(t) } }
   let _ = row.width(view::Live::Is(Some(width))).height(view::Live::Is(Some(style_height)))
@@ -142,7 +166,7 @@ fn numeric_size_control(row : view::View, t : Tool) -> Unit {
     let _ = btn.width(view::Live::Is(Some(40.0))).height(view::Live::Is(Some(24.0))).radius(view::Live::Is(6.0))
       .ground(view::Live::Is(0xFFFFFF24L)).lines_up(view::Live::Is(Some(view::Along::Middle))).lies_along(view::Live::Is(view::Lies::Middle))
       .presses(view::Live::Is(true)).cursor(view::Live::Is(Some(view::Cursor::Hand)))
-      .says(view::Live::By(fn() { Some(view::said(view::Role::Button, label=tr(label), value=value().to_string())) }))
+      .says(view::Live::By(fn() { Some(view::said(view::Role::Button, label=tr("预设尺寸"), value=value().to_string())) }))
       .on_press(fn() {
         let lines : Array[String] = []
         for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 21, 24, 26, 28, 32, 36, 40, 48, 56, 64, 72, 96, 128, 144] {
