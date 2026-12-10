@@ -152,7 +152,7 @@ fn number_pt(size : Int) -> Double {
 }
 
 fn reset_marks() -> Unit {
-  hover_mark.set(None)
+  last_mark_tap.v = None
   marks.set([])
   draft.set(None)
   selected.set(None)

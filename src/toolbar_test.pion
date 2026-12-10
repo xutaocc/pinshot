@@ -314,7 +314,11 @@ test "number controls edit, scale and delete one annotated badge" {
   t.run_shown(200.0)
   let m = marks.untracked()[0]
   assert_true(m.words == "检查此处")
-  selected.set(None)
+  assert_true(selected.untracked().is_none())
+  t.wheel(400.0, 350.0, -1.0)
+  assert_true(badge_diameter(marks.untracked()[0]) == badge_diameter(m))
+  t.tap(400.0, 350.0)
+  t.tap(400.0, 350.0)
   t.wheel(400.0, 350.0, -1.0)
   t.run_shown(200.0)
   let resized = marks.untracked()[0]

@@ -9,7 +9,7 @@ fn badge_wheel(w : view::Wheel) -> Bool {
   let (x, y) = to_px(w.x, w.y)
   guard sel.untracked().is_some() && mark_at(x, y, true) is Some(i) else { return false }
   let m = marks.untracked()[i]
-  if m.tool != Number { return false }
+  if m.tool != Number || selected.untracked() != Some(m.id) { return false }
   let d = badge_diameter(m)
   let next = clampi((d * (if w.dy < 0.0 { 1.1 } else { 1.0 / 1.1 })).round().to_int(), 14, 128)
   if next != d.to_int() { replace_mark(i, { ..m, badge: { ..m.badge, diameter: next } }) }
@@ -100,7 +100,7 @@ fn badge_control_position(m : Mark, slot : Int, k : Double) -> (Double, Double) 
 fn badge_controls(layer : view::View) -> Unit {
   layer.pick(fn() {
     if !(hand.get() is Free) || words_open.get().is_some() { return None }
-    guard control_mark_id() is Some(id) else { return None }
+    guard selected.get() is Some(id) else { return None }
     for m in marks.get() { if m.id == id && m.tool == Number { return Some(m) } }
     None
   }, fn(b, picked) {

@@ -33,6 +33,7 @@ let sel : signals::Signal[Option[Rect]] = signals::signal_by(None, same=fn(a, b)
 })
 
 enum Hand {
+  Tapping(Int)
   Free
   Drawing(Double, Double)
   Moving(Double, Double, Rect)

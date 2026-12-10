@@ -69,7 +69,7 @@ fn transform_words(m : Mark, handle : Int, x0 : Double, y0 : Double, x : Double,
 fn words_controls(layer : view::View) -> Unit {
   layer.pick(fn() -> Option[Mark] {
     if !(hand.get() is Free) || words_open.get().is_some() { return None }
-    guard control_mark_id() is Some(id) else { return None }
+    guard selected.get() is Some(id) else { return None }
     for m in marks.get() { if m.id == id && m.tool == Words { return Some(m) } }
     None
   }, fn(b, picked) {

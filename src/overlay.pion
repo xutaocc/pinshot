@@ -77,7 +77,7 @@ fn overlay_cursor() -> Option[view::Cursor] {
     Moving(_, _, _) | Dragging(_, _, _, _, _, -1, _) => return Some(view::Cursor::Arrow)
     Dragging(_, _, _, _, _, _, _) => return Some(view::Cursor::Crosshair)
     Sizing(hx, hy, _) => return Some(side_cursor((hx, hy)))
-    Free => ()
+    Free | Tapping(_) => ()
   }
   match sel.get() {
     None => Some(view::Cursor::Crosshair)
@@ -90,7 +90,7 @@ fn overlay_cursor() -> Option[view::Cursor] {
       let t = tool.get()
       if !r.contains(x, y) && mark_at(x, y, false) is Some(i) {
         let m = marks.get()[i]
-        if m.tool == Number || m.tool == Words { return Some(view::Cursor::Grab) }
+        if selected.get() == Some(m.id) && (m.tool == Number || m.tool == Words) { return Some(view::Cursor::Grab) }
       }
       match handle_at(r, x, y) {
         Some((0, 0)) =>
@@ -103,7 +103,7 @@ fn overlay_cursor() -> Option[view::Cursor] {
           } else if t == Pen || t == Eraser {
             Some(view::Cursor::Crosshair)
           } else if mark_at(x, y, false) is Some(i) && (marks.get()[i].tool == Words || marks.get()[i].tool == Number) {
-            Some(view::Cursor::Grab)
+            Some(if selected.get() == Some(marks.get()[i].id) { view::Cursor::Grab } else { view::Cursor::Arrow })
           } else if t == Words {
             Some(view::Cursor::IBeam)
           } else if t == Move || mark_at(x, y, false).is_some() {
@@ -340,6 +340,14 @@ fn overlay_window(root : view::View) -> Unit {
   root.tree.hand_over_presses(false)
   let _ = root.ground(view::Live::Is(0x000000FFL)).keymap(view::Live::By(fn() { overlay_keys() }))
   overlay_actions(root)
+  root.reacts(fn() { ui::window_focused_of(0) }, at_start=false, fn(focused) {
+    if !focused {
+      commit_words()
+      if !(hand.untracked() is Free) { drop_held() }
+      selected.set(None)
+      last_mark_tap.v = None
+    }
+  })
   // (seen once its first frame with the picture is on the screen: on Windows ps_cloak(0, 0) uncloaks inside
   // held_shown_now() only after Present + GPU finish + DwmFlush so a cold first frame can never flash black)
   root.reacts(fn() {
@@ -376,6 +384,10 @@ fn overlay_window(root : view::View) -> Unit {
       }, later=true)
     }
   })
+  root.reacts(fn() { tool.get() }, at_start=false, fn(_) {
+    selected.set(None)
+    last_mark_tap.v = None
+  })
   root.reacts(fn() { (tool.get(), sel.get()) }, fn(st) {
     if st.0 != Polyline { finish_poly() }
     if st.0 == Highlighter && st.1.is_some() {
@@ -394,7 +406,6 @@ fn overlay_window(root : view::View) -> Unit {
           pointer_px.set((px, py))
           if hand.untracked() is Free {
             poly_preview(px, py)
-            update_mark_hover(px, py)
           }
           match cap_text.untracked() {
             Some(p) => cap_text_hover(p, px, py)
@@ -837,35 +848,8 @@ fn held_to(m : Mark, hx : Int, hy : Int, x0 : Double, y0 : Double, x : Double, y
   reshaped(m, hx, hy, x, y)
 }
 
-let hover_mark : signals::Signal[Option[Int]] = signals::signal(None)
-
-fn control_mark_id() -> Option[Int] {
-  if hover_mark.get() is Some(id) && mark_index(id).is_some() { return Some(id) }
-  selected.get()
-}
-
-fn update_mark_hover(x : Double, y : Double) -> Unit {
-  if sel.untracked().is_none() || words_open.untracked().is_some() || cap_text.untracked().is_some() ||
-    draft.untracked().is_some() || tool.untracked() == Eraser {
-    hover_mark.set(None)
-    return
-  }
-  if mark_at(x, y, tool.untracked() == Move) is Some(i) {
-    hover_mark.set(Some(marks.untracked()[i].id))
-    return
-  }
-  // Keep the hovered mark active across the small gap between its body and its controls.
-  if hover_mark.untracked() is Some(id) && mark_index(id) is Some(i) {
-    let k = mon_scale.untracked()
-    let (left, top, right, bottom) = mark_box(marks.untracked()[i], k)
-    let pad = 20.0 * control_scale() * k
-    if x >= left - pad && x <= right + pad && y >= top - pad && y <= bottom + pad { return }
-  }
-  hover_mark.set(None)
-}
-
 fn selected_handle_at(x : Double, y : Double) -> Option[(Int, Int, Int)] {
-  guard control_mark_id() is Some(id) && mark_index(id) is Some(i) else { return None }
+  guard selected.get() is Some(id) && mark_index(id) is Some(i) else { return None }
   let reach = 7.0 * control_scale() * mon_scale.untracked()
   let m = marks.untracked()[i]
   if m.tool == Words {
@@ -911,10 +895,20 @@ fn press_down(x : Double, y : Double) -> Unit {
     take_up(i, x, y, hx, hy)
     return
   }
-  if sel.untracked() is Some(r) && !r.contains(x, y) && mark_at(x, y, false) is Some(i) {
-    take_up(i, x, y, -1, -1)
+  let t = tool.untracked()
+  if sel.untracked().is_some() && draft.untracked().is_none() && t != Eraser &&
+    mark_at(x, y, t == Move) is Some(i) {
+    let id = marks.untracked()[i].id
+    if selected.untracked() == Some(id) {
+      take_up(i, x, y, -1, -1)
+    } else {
+      selected.set(None)
+      hand.set(Tapping(id))
+    }
     return
   }
+  last_mark_tap.v = None
+  selected.set(None)
   match sel.untracked() {
     None => hand.set(Drawing(x, y))
     Some(r) =>
@@ -936,40 +930,20 @@ fn press_down(x : Double, y : Double) -> Unit {
             hand.set(Erasing(before, x, y, hit))
           } else if cur_tool == Pen || cur_tool == Highlighter {
             selected.set(None)
-            hand.set(Marking)
-            if cur_tool == Highlighter {
-              hl_ocr_ensure()
-              hl_drag_anchor.v = (x, y)
-              if ps_alt_down() == 0 {
-                match hl_snap_rects(hl_ocr_words.untracked(), r, x, y, x, y, mon_scale.untracked()) {
-                  Some(snapped) => draft.set(Some(Mark::{ ..new_mark(Highlighter, snapped), n: 1 }))
-                  None => draft.set(Some(new_mark(Highlighter, [(x, y), (x, y)])))
-                }
-              } else {
-                draft.set(Some(new_mark(Highlighter, [(x, y), (x, y)])))
-              }
-            } else {
-              draft.set(Some(new_mark(Pen, [(x, y), (x, y)])))
-            }
+            begin_freehand(cur_tool, r, x, y)
           } else {
-            match mark_at(x, y, cur_tool == Move) {
-              Some(i) => take_up(i, x, y, -1, -1)
-              None => {
-                selected.set(None)
-                match cur_tool {
-                  Move => hand.set(Moving(x, y, r))
-                  Words => hand.set(Marking)
-                  t => {
-                    hand.set(Marking)
-                    let start = if t == Mosaic {
-                      let cell = dmax(2.0, (mosaic_pt(size_now.untracked()) * mon_scale.untracked()).round())
-                      ((x / cell).floor() * cell, (y / cell).floor() * cell)
-                    } else {
-                      (x, y)
-                    }
-                    draft.set(Some(new_mark(t, [start, start])))
-                  }
+            match cur_tool {
+              Move => hand.set(Moving(x, y, r))
+              Words => hand.set(Marking)
+              t => {
+                hand.set(Marking)
+                let start = if t == Mosaic {
+                  let cell = dmax(2.0, (mosaic_pt(size_now.untracked()) * mon_scale.untracked()).round())
+                  ((x / cell).floor() * cell, (y / cell).floor() * cell)
+                } else {
+                  (x, y)
                 }
+                draft.set(Some(new_mark(t, [start, start])))
               }
             }
           }
@@ -990,6 +964,24 @@ fn press_down(x : Double, y : Double) -> Unit {
 let erase_at : signals::Ref[(Double, Double, Bool)] = signals::ref_new((0.0, 0.0, false))
 
 let hl_drag_anchor : signals::Ref[(Double, Double)] = signals::ref_new((0.0, 0.0))
+
+fn begin_freehand(t : Tool, r : Rect, x : Double, y : Double) -> Unit {
+  hand.set(Marking)
+  if t == Highlighter {
+    hl_ocr_ensure()
+    hl_drag_anchor.v = (x, y)
+    if ps_alt_down() == 0 {
+      match hl_snap_rects(hl_ocr_words.untracked(), r, x, y, x, y, mon_scale.untracked()) {
+        Some(snapped) => draft.set(Some(Mark::{ ..new_mark(Highlighter, snapped), n: 1 }))
+        None => draft.set(Some(new_mark(Highlighter, [(x, y), (x, y)])))
+      }
+    } else {
+      draft.set(Some(new_mark(Highlighter, [(x, y), (x, y)])))
+    }
+  } else {
+    draft.set(Some(new_mark(Pen, [(x, y), (x, y)])))
+  }
+}
 
 fn press_moved(x : Double, y : Double) -> Unit {
   let (_, _, moved) = down_at.v
@@ -1084,6 +1076,15 @@ fn press_moved(x : Double, y : Double) -> Unit {
         }
         None => ()
       }
+    Tapping(_) => {
+      let t = tool.untracked()
+      let (ax, ay, _) = down_at.v
+      if moved && (t == Pen || t == Highlighter) && sel.untracked() is Some(r) && r.contains(ax, ay) {
+        last_mark_tap.v = None
+        begin_freehand(t, r, ax, ay)
+        press_moved(x, y)
+      }
+    }
     Free => ()
   }
 }
@@ -1144,6 +1145,12 @@ fn press_up(x : Double, y : Double) -> Unit {
   }
   let (_, _, moved) = down_at.v
   match hand.untracked() {
+    Tapping(id) => {
+      hand.set(Free)
+      if !moved && mark_index(id) is Some(i) { finish_mark_tap(marks.untracked()[i], x, y) }
+      else { last_mark_tap.v = None }
+      return
+    }
     Drawing(_, _) => {
       if !moved {
         sel.set(window_at(x, y))
@@ -1162,11 +1169,12 @@ fn press_up(x : Double, y : Double) -> Unit {
       draft.set(None)
       marks.set(before)
       if moved {
+        last_mark_tap.v = None
         replace_mark(i, held_to(m, hx, hy, x0, y0, x, y))
       } else if hx == words_rotate {
         replace_mark(i, { ..m, lettering: { ..m.lettering, angle: m.lettering.angle + 1.5707963267948966 } })
       } else {
-        if hx == -1 { tap_mark_words(m, x, y) }
+        if hx == -1 { finish_mark_tap(m, x, y) }
         color_now.set(m.color)
         size_now.set(m.size)
       }
@@ -1445,7 +1453,7 @@ fn picked_picture() -> Option[pixels::Vector] {
   let m = match hand.get() {
     Dragging(_, _, _, _, _, _, _) => draft.get()
     _ =>
-      match control_mark_id() {
+      match selected.get() {
         Some(id) => {
           let mut found : Option[Mark] = None
           for mk in marks.get() {

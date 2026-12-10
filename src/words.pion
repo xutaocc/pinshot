@@ -39,10 +39,23 @@ fn edit_mark_words(m : Mark) -> Unit {
   words_open.set(Some((left, top)))
 }
 
-let last_words_tap : signals::Ref[(Int, Double, Double, Double)] = signals::ref_new((-1, 0.0, 0.0, 0.0))
+let last_mark_tap : signals::Ref[Option[(Int, Double, Double, Double)]] = signals::ref_new(None)
 
-fn tap_mark_words(m : Mark, x : Double, y : Double) -> Unit {
+fn finish_mark_tap(m : Mark, x : Double, y : Double) -> Unit {
   let k = mon_scale.untracked()
+  let now = ps_now_ms()
+  guard last_mark_tap.v is Some((id, then, px, py)) && id == m.id && now - then <= 500.0 &&
+    (x - px).abs() <= 4.0 * k && (y - py).abs() <= 4.0 * k else {
+    last_mark_tap.v = Some((m.id, now, x, y))
+    return
+  }
+  last_mark_tap.v = None
+  if selected.untracked() != Some(m.id) {
+    selected.set(Some(m.id))
+    color_now.set(m.color)
+    size_now.set(m.size)
+    return
+  }
   let inside = match m.tool {
     Words => {
       let f = words_frame(m, k)
@@ -57,14 +70,7 @@ fn tap_mark_words(m : Mark, x : Double, y : Double) -> Unit {
     }
     _ => false
   }
-  let (id, at, px, py) = last_words_tap.v
-  let now = ps_now_ms()
-  if inside && id == m.id && now - at <= 500.0 && (x - px).abs() <= 4.0 * k && (y - py).abs() <= 4.0 * k {
-    last_words_tap.v = (-1, 0.0, 0.0, 0.0)
-    edit_mark_words(m)
-  } else {
-    last_words_tap.v = (if inside { m.id } else { -1 }, now, x, y)
-  }
+  if inside { edit_mark_words(m) }
 }
 
 fn commit_words() -> Unit {
@@ -89,6 +95,8 @@ fn commit_words() -> Unit {
         let m = new_mark(Words, [(at.0 + words_pad_x * k, at.1)])
         add_mark({ ..m, words: text })
       }
+      selected.set(None)
+      last_mark_tap.v = None
     }
     None => ()
   }

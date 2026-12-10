@@ -125,6 +125,8 @@ test "double click edits text and badge captions with persistent Enter line brea
     t.tap(xx, yy)
     t.tap(xx, yy)
     t.run_shown(100.0)
+    assert_true(selected.untracked() == Some(marks.untracked()[0].id))
+    t.click(view::Role::Button, label=tr(if kind == Number { "编辑序号说明" } else { "编辑文字" }))
     assert_true(words_field.text() == "第一行\n第二行" && words_open.untracked().is_some())
     commit_words()
     overlay_tester_done(t)
@@ -164,7 +166,7 @@ test "reopening and shortening the first of two annotations hides its saved draw
   overlay_tester_done(t)
 }
 
-test "hover outside the crop opens the correct text controls and blur commits multiline input" {
+test "only double click activates a saved annotation, including outside the crop" {
   let t = overlay_tester()
   let k = mon_scale.untracked()
   sel.set(Some(Rect::{ x: 100, y: 100, w: 600, h: 600 }))
@@ -176,7 +178,11 @@ test "hover outside the crop opens the correct text controls and blur commits mu
   t.run_shown(150.0)
   t.move_to(760.0 / k, 314.0 / k)
   t.run_shown(100.0)
-  assert_true(control_mark_id() == Some(first.id))
+  assert_true(selected.untracked() == Some(other.id))
+  t.tap(760.0 / k, 314.0 / k)
+  assert_true(selected.untracked().is_none())
+  t.tap(760.0 / k, 314.0 / k)
+  assert_true(selected.untracked() == Some(first.id))
   t.click(view::Role::Button, label=tr("编辑文字"))
   t.run_shown(120.0)
   assert_true(words_open.untracked().is_some() && words_field.text() == first.words)
@@ -187,6 +193,27 @@ test "hover outside the crop opens the correct text controls and blur commits mu
   words_field.let_go()
   t.run_shown(100.0)
   assert_true(words_open.untracked().is_none())
+  assert_true(selected.untracked().is_none())
   assert_true(marks.untracked()[0].words == "第一行\n第二行" && marks.untracked()[1].words == other.words)
+  overlay_tester_done(t)
+}
+
+test "inactive shapes ignore dragging and release adjustment on window blur" {
+  let t = overlay_tester()
+  t.set_window_state(0, true, true)
+  sel.set(Some(Rect::{ x: 100, y: 100, w: 1800, h: 1200 }))
+  let shape = new_mark(Box, [(400.0, 400.0), (800.0, 700.0)])
+  add_mark(shape)
+  t.tap(120.0, 130.0)
+  t.move_to(310.0, 200.0)
+  assert_true(selected.untracked().is_none() && picked_picture().is_none())
+  t.drag(310.0, 200.0, 340.0, 225.0)
+  assert_true(selected.untracked().is_none() && pts_eq(shape.pts, marks.untracked()[0].pts))
+  t.tap(310.0, 200.0)
+  t.tap(310.0, 200.0)
+  assert_true(selected.untracked() == Some(shape.id))
+  t.set_window_state(0, true, false)
+  t.run_shown(100.0)
+  assert_true(selected.untracked().is_none())
   overlay_tester_done(t)
 }
