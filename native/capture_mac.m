@@ -87,6 +87,7 @@ NSScreen *ps_capture_screen(void) { return capturedScreen; }
 static NSArray<PSCaptureDisplay *> *displayShots;
 static int sessionID;
 static BOOL masksVisible;
+static NSTimer *standbyCursorTimer;
 static NSPanel *handoffPanel;
 static void showMasks(BOOL show);
 
@@ -201,10 +202,7 @@ static void selectGeometry(NSScreen *s) {
 @property NSPoint end;
 @property BOOL dragging;
 @property BOOL moved;
-@property BOOL hoverSent;
-@property BOOL selectionSent;
 @property(strong) NSTrackingArea *tracking;
-- (void)sendDisplay:(BOOL)hover;
 @end
 @implementation PSSelectionMask
 - (BOOL)isFlipped { return YES; }
@@ -231,18 +229,17 @@ static void selectGeometry(NSScreen *s) {
   [super updateTrackingAreas];
   if (_tracking) [self removeTrackingArea:_tracking];
   _tracking = [[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingInVisibleRect |
-      NSTrackingActiveAlways | NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved owner:self userInfo:nil];
+      NSTrackingActiveAlways | NSTrackingCursorUpdate | NSTrackingMouseEnteredAndExited |
+      NSTrackingMouseMoved owner:self userInfo:nil];
   [self addTrackingArea:_tracking];
 }
-- (void)mouseMoved:(NSEvent *)event {
-  if (_hoverSent || _selectionSent || _dragging || NSEvent.pressedMouseButtons || !masksVisible ||
-      self.window.ignoresMouseEvents || _shot.screen == capturedScreen) return;
-  _start = _end = [self point:event];
-  _hoverSent = YES;
-  [self sendDisplay:YES];
+- (void)trackSelectionCursor {
+  if (masksVisible && self.window.visible && !self.window.ignoresMouseEvents)
+    [NSCursor.crosshairCursor set];
 }
-- (void)mouseEntered:(NSEvent *)event { [self mouseMoved:event]; }
-- (void)mouseExited:(NSEvent *)event { _hoverSent = NO; }
+- (void)mouseEntered:(NSEvent *)event { [self trackSelectionCursor]; }
+- (void)mouseMoved:(NSEvent *)event { [self trackSelectionCursor]; }
+- (void)cursorUpdate:(NSEvent *)event { [self trackSelectionCursor]; }
 - (void)resetCursorRects { [self addCursorRect:self.bounds cursor:NSCursor.crosshairCursor]; }
 - (void)mouseDown:(NSEvent *)e { _start = _end = [self point:e]; _dragging = YES; _moved = NO; }
 - (void)mouseDragged:(NSEvent *)e {
@@ -256,29 +253,22 @@ static void selectGeometry(NSScreen *s) {
   [self mouseDragged:e];
   _dragging = NO;
   self.needsDisplay = YES;
-  _selectionSent = YES;
-  [self sendDisplay:NO];
-}
-- (void)sendDisplay:(BOOL)hover {
   NSUInteger index = [displayShots indexOfObjectIdenticalTo:_shot];
   if (index == NSNotFound) return;
   NSScreen *s = _shot.screen;
   CGFloat k = s.backingScaleFactor;
   NSRect r = ps_screen_pixels(s, s.frame), work = ps_screen_pixels(s, s.visibleFrame);
-  ps_post(@{@"do":hover ? @"hover-display" : @"select-display", @"session":@(sessionID), @"index":@(index),
+  ps_post(@{@"do":@"select-display", @"session":@(sessionID), @"index":@(index),
     @"x":@(r.origin.x), @"y":@(r.origin.y), @"w":@(r.size.width), @"h":@(r.size.height),
     @"wx":@(work.origin.x-r.origin.x), @"wy":@(work.origin.y-r.origin.y), @"ww":@(work.size.width), @"wh":@(work.size.height),
     @"scale":@(k), @"sx":@(_start.x*k), @"sy":@(_start.y*k), @"ex":@(_end.x*k), @"ey":@(_end.y*k), @"drag":@(_moved ? 1 : 0)});
 }
 @end
 
-int ps_use_display(int session, int index, int hover) {
+int ps_use_display(int session, int index) {
   if (!captureOpen || !masksVisible || session != sessionID || index < 0 || (NSUInteger)index >= displayShots.count) return 0;
   PSCaptureDisplay *shot = displayShots[index];
-  PSSelectionMask *mask = (PSSelectionMask *)shot.panel.contentView;
-  mask.hoverSent = NO;
-  if (shot.screen == capturedScreen || (hover && (mask.dragging || mask.selectionSent || NSEvent.pressedMouseButtons ||
-      !NSPointInRect(NSEvent.mouseLocation, shot.screen.frame)))) return 0;
+  if (shot.screen == capturedScreen) return 0;
   if (![NSScreen.screens containsObject:shot.screen] ||
       !keepImage([shot.picture CGImageForProposedRect:NULL context:nil hints:nil])) return 0;
   // Keep the last selection frame above the editor while it moves and uploads the new display.
@@ -314,10 +304,30 @@ static void showMasks(BOOL show) {
       shot.panel = panel;
     }
     PSSelectionMask *mask = (PSSelectionMask *)shot.panel.contentView;
-    mask.hoverSent = mask.selectionSent = mask.dragging = mask.moved = NO;
+    mask.dragging = mask.moved = NO;
     mask.needsDisplay = YES;
     [shot.panel setFrame:shot.screen.frame display:YES];
     [shot.panel orderFrontRegardless];
+  }
+  // AppKit can restore the key window's arrow after an entry event, even if the pointer
+  // is now stationary on a non-key panel. Keep the correction local to visible standby masks.
+  if (show && displayShots.count > 1) {
+    if (!standbyCursorTimer) {
+      standbyCursorTimer = [NSTimer timerWithTimeInterval:1.0 / 30.0 repeats:YES block:^(NSTimer *timer) {
+        NSPoint p = NSEvent.mouseLocation;
+        for (PSCaptureDisplay *shot in displayShots) {
+          NSPanel *panel = shot.panel;
+          if (panel.visible && !panel.ignoresMouseEvents && NSPointInRect(p, panel.frame)) {
+            [NSCursor.crosshairCursor set];
+            break;
+          }
+        }
+      }];
+      [NSRunLoop.mainRunLoop addTimer:standbyCursorTimer forMode:NSRunLoopCommonModes];
+    }
+  } else {
+    [standbyCursorTimer invalidate];
+    standbyCursorTimer = nil;
   }
 }
 

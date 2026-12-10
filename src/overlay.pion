@@ -126,7 +126,7 @@ let clear_part_now : signals::Computed[Option[Rect]] = signals::computed_by(
   fn(_) {
     match sel.get() {
       Some(r) => Some(r)
-      None => window_under()
+      None => if hostapi::platform() == 0 { None } else { window_under() }
     }
   },
   same=fn(a, b) {
@@ -454,7 +454,7 @@ fn overlay_window(root : view::View) -> Unit {
     capture_translate_hint(stage)
     capture_record_hint(stage)
     toolbar(stage)
-    magnifier(stage)
+    if hostapi::platform() != 0 { magnifier(stage) }
   })
 }
 
