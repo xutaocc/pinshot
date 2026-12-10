@@ -6,7 +6,7 @@ test "toolbar: the style row shows colours for the picked mark's kind, also whil
     let ms : Array[Mark] = []
     let n = r.int(1, 8)
     for i in 0..<n {
-      ms.push(Mark::{ id: 100 + i, tool: kinds[r.int(0, kinds.length() - 1)], pts: [(1.0, 2.0), (30.0, 40.0)], color: 0L, size: 1, n: 0, words: "" })
+      ms.push(Mark::{ badge: plain_badge, lettering: plain_lettering, id: 100 + i, tool: kinds[r.int(0, kinds.length() - 1)], pts: [(1.0, 2.0), (30.0, 40.0)], color: 0L, size: 1, n: 0, words: "" })
     }
     let at = r.int(0, n - 1)
     let m = ms[at]
@@ -263,5 +263,72 @@ test "toolbar: every sub-tool and colour button in the style row takes a click" 
       panic("a click on a colour button did not pick its colour")
     }
   }
+  overlay_tester_done(t)
+}
+
+test "toolbar: white backing and dashed stroke switches update selected marks" {
+  let t = overlay_tester()
+  sel.set(Some(Rect::{ x: 300, y: 300, w: 1600, h: 900 }))
+  for pair in [(Words, "不透明白底"), (Polyline, "虚线")] {
+    let (kind, label) = pair
+    tool.set(kind)
+    let mark = new_mark(kind, [(400.0, 400.0), (500.0, 500.0)])
+    add_mark(mark)
+    t.run_shown(400.0)
+    t.click(view::Role::Button, label=tr(label))
+    t.run_shown(200.0)
+    assert_true(marks.untracked()[marks.untracked().length() - 1].n != mark.n)
+    t.click(view::Role::Button, label=tr(label))
+    t.run_shown(200.0)
+    assert_true(marks.untracked()[marks.untracked().length() - 1].n == mark.n)
+  }
+  overlay_tester_done(t)
+}
+
+test "number controls edit, scale and delete one annotated badge" {
+  let t = overlay_tester()
+  sel.set(Some(Rect::{ x: 200, y: 200, w: 1600, h: 1000 }))
+  tool.set(Number)
+  add_mark(new_mark(Number, [(800.0, 700.0)]))
+  t.run_shown(400.0)
+  let click = fn(label : String) {
+    t.click(view::Role::Button, label=tr(label))
+    t.run_shown(200.0)
+  }
+  click("编号加一")
+  assert_true(marks.untracked()[0].n == 2)
+  click("编号减一")
+  assert_true(marks.untracked()[0].n == 1)
+  click("字母编号")
+  assert_true(badge_label(marks.untracked()[0]) == "A")
+  assert_true(badge_label({ ..marks.untracked()[0], n: 27 }) == "AA")
+  click("添加指针")
+  let tip = marks.untracked()[0].pts[1]
+  t.drag(tip.0 / 2.0, tip.1 / 2.0, 490.0, 380.0)
+  t.run_shown(200.0)
+  assert_true(pts_eq(marks.untracked()[0].pts, [(800.0, 700.0), (980.0, 760.0)]))
+  click("编辑序号说明")
+  assert_true(words_open.untracked().is_some())
+  words_field.set("检查此处")
+  commit_words()
+  t.run_shown(200.0)
+  let m = marks.untracked()[0]
+  assert_true(m.words == "检查此处")
+  selected.set(None)
+  t.wheel(400.0, 350.0, -1.0)
+  t.run_shown(200.0)
+  let resized = marks.untracked()[0]
+  assert_true(badge_diameter(resized) > badge_diameter(m))
+  assert_true(pts_eq(resized.pts, m.pts))
+  let (left, top, _, _) = badge_caption_box(resized, 2.0)
+  t.wheel(left / 2.0 + 5.0, top / 2.0 + 3.0, 1.0)
+  assert_true(badge_diameter(marks.untracked()[0]) < badge_diameter(resized))
+  click("移除指针")
+  let plain = marks.untracked()[0]
+  assert_true(plain.pts.length() == 1 && plain.words == "检查此处")
+  click("删除序号")
+  assert_true(marks.untracked().length() == 0 && undo())
+  assert_true(same_mark(marks.untracked()[0], plain))
+  badge_letters.set(false)
   overlay_tester_done(t)
 }

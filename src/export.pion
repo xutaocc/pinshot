@@ -33,6 +33,7 @@ fn picture_of_part(done : (Option[Bytes]) -> Unit, framed~ : Bool = true) -> Uni
     Some(_v) => _v
     None => { return }
   }
+  finish_poly()
   if words_open.untracked().is_some() {
     commit_words()
   }

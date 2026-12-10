@@ -164,6 +164,12 @@ int ps_start(int again) {
                     name:commandName()
                   object:nil
       suspensionBehavior:NSNotificationSuspensionBehaviorDeliverImmediately];
+  if (!testing() && [NSBundle.mainBundle URLForResource:@"signing-identity" withExtension:nil]) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (!CGPreflightScreenCaptureAccess())
+        CGRequestScreenCaptureAccess();
+    });
+  }
   return 1;
 }
 void ps_set_tray(int on) {
@@ -212,8 +218,8 @@ void ps_resign(int english) {
   NSAlert *alert = [NSAlert new];
   alert.messageText = english ? @"Re-sign and restart PinShot?" : @"重新签名并重启 PinShot？";
   alert.informativeText = english
-      ? @"Save any pins you need. PinShot will close, re-sign itself and reset its screen recording permission. Allow access again after restart."
-      : @"请先保存需要保留的贴图。PinShot 将退出，重新签名并重置自己的屏幕录制权限。重启后请重新授权。";
+      ? @"Save any pins you need. PinShot will close, re-sign itself and restart. If macOS requests screen recording access, allow it in System Settings."
+      : @"请先保存需要保留的贴图。PinShot 将退出，重新签名并重启。如果 macOS 提示需要屏幕录制权限，请在系统设置中允许。";
   [alert addButtonWithTitle:english ? @"Cancel" : @"取消"];
   [alert addButtonWithTitle:english ? @"Re-sign and restart" : @"重新签名并重启"];
   [NSApp activateIgnoringOtherApps:YES];
@@ -839,3 +845,37 @@ void ps_hit_inset(int32_t wid, int32_t l, int32_t t, int32_t r, int32_t b) {
 }
 int32_t ps_install_cli(moonbit_bytes_t version) { (void)version; return 0; }
 void ps_install_sync_meta(moonbit_bytes_t version) { (void)version; }
+
+void ps_move_cursor(void) {
+  static NSCursor *cursor;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    NSImage *image = [NSImage imageWithSize:NSMakeSize(24, 24) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+      NSBezierPath *path = [NSBezierPath bezierPath];
+      for (int i = 0; i < 4; i++) {
+        NSAffineTransform *transform = [NSAffineTransform transform];
+        [transform translateXBy:12 yBy:12];
+        [transform rotateByDegrees:90 * i];
+        NSBezierPath *arm = [NSBezierPath bezierPath];
+        [arm moveToPoint:NSMakePoint(0, 0)];
+        [arm lineToPoint:NSMakePoint(0, 9)];
+        [arm moveToPoint:NSMakePoint(-3.5, 5.5)];
+        [arm lineToPoint:NSMakePoint(0, 9)];
+        [arm lineToPoint:NSMakePoint(3.5, 5.5)];
+        [arm transformUsingAffineTransform:transform];
+        [path appendBezierPath:arm];
+      }
+      path.lineJoinStyle = NSLineJoinStyleRound;
+      path.lineCapStyle = NSLineCapStyleRound;
+      [NSColor.whiteColor setStroke];
+      path.lineWidth = 3.5;
+      [path stroke];
+      [NSColor.blackColor setStroke];
+      path.lineWidth = 1.75;
+      [path stroke];
+      return YES;
+    }];
+    cursor = [[NSCursor alloc] initWithImage:image hotSpot:NSMakePoint(12, 12)];
+  });
+  [cursor set];
+}

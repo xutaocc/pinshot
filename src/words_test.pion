@@ -27,3 +27,138 @@ test "words: the text box is as wide as its longest line's characters, whatever 
   }
   assert_true(words_box_w("", 20.0) == 120.0)
 }
+
+test "words: rotated multiline text moves, scales and retains an adjustable pointer" {
+  let t = overlay_tester()
+  sel.set(Some(Rect::{ x: 100, y: 100, w: 2600, h: 1600 }))
+  tool.set(Words)
+  let original = new_mark(Words, [(850.0, 640.0)])
+  add_mark({ ..original, words: "文字内容\n第二行" })
+  t.run_shown(300.0)
+  let k = mon_scale.untracked()
+  let frame = fn() { words_frame(marks.untracked()[0], k) }
+  let click = fn(label : String) {
+    t.click(view::Role::Button, label=tr(label))
+    t.run_shown(120.0)
+  }
+  click("添加指针")
+  let end = marks.untracked()[0].pts[1]
+  t.drag(end.0 / k, end.1 / k, end.0 / k + 36.0, end.1 / k + 20.0)
+  let tip = marks.untracked()[0].pts[1]
+  assert_true((tip.0 - end.0 - 36.0 * k).abs() < 1.0)
+  let f = frame()
+  let (ax, ay) = f.corner(0)
+  t.tap(ax / k, ay / k)
+  assert_true((marks.untracked()[0].lettering.angle - 1.5707963267948966).abs() < 0.001)
+  let rotated = frame()
+  let (rx, ry) = rotated.corner(0)
+  let (sx, sy) = rotated.corner(3)
+  t.drag(sx / k, sy / k, (sx + (sx - rx) * 0.5) / k, (sy + (sy - ry) * 0.5) / k)
+  let resized = marks.untracked()[0]
+  assert_true(words_font_size(resized) > words_font_size(original))
+  assert_true(resized.pts[1] == tip)
+  let (fixed_x, fixed_y) = frame().corner(0)
+  assert_true((fixed_x - rx).abs() < 1.0 && (fixed_y - ry).abs() < 1.0)
+  let center = frame()
+  t.drag(center.cx / k, center.cy / k, center.cx / k + 30.0, center.cy / k + 20.0)
+  let moved = marks.untracked()[0]
+  assert_true((moved.pts[1].0 - tip.0 - 30.0 * k).abs() < 1.0)
+  click("移除指针")
+  assert_true(marks.untracked()[0].pts.length() == 1)
+  click("删除文字")
+  assert_true(marks.untracked().length() == 0 && undo())
+  assert_true(marks.untracked()[0].words == "文字内容\n第二行")
+  overlay_tester_done(t)
+}
+
+test "double click edits text and badge captions with persistent Shift-Enter line breaks" {
+  for kind in [Number, Words] {
+    let t = overlay_tester()
+    sel.set(Some(Rect::{ x: 100, y: 100, w: 2600, h: 1600 }))
+    tool.set(Move)
+    let m = new_mark(kind, [(800.0, 700.0), (1000.0, 800.0)])
+    add_mark({ ..m, words: "旧内容" })
+    t.run_shown(200.0)
+    let k = mon_scale.untracked()
+    let at = fn(mark : Mark) {
+      if kind == Words {
+        let f = words_frame(mark, k)
+        (f.cx / k, f.cy / k)
+      } else {
+        let (l, top, _, _) = badge_caption_box(mark, k)
+        (l / k + words_pad_x + 10.0, top / k + 6.0)
+      }
+    }
+    let (x, y) = at(marks.untracked()[0])
+    if kind == Number {
+      t.move_to(x, y)
+      assert_true(overlay_cursor() is Some(view::Cursor::Grab))
+      t.drag(x, y, x + 24.0, y + 12.0)
+      assert_true(words_open.untracked().is_none())
+      assert_true((marks.untracked()[0].pts[1].0 - 1048.0).abs() < 1.5 && (marks.untracked()[0].pts[1].1 - 824.0).abs() < 1.5)
+    }
+    let before = marks.untracked()[0]
+    let (ex, ey) = at(before)
+    t.tap(ex, ey)
+    t.tap(ex, ey)
+    t.run_shown(100.0)
+    assert_true(words_open.untracked().is_some() && words_field.text() == "旧内容")
+    t.key(ui::key_of_char('a'), mods=shortcut_mod())
+    t.type_text("第一行")
+    t.key(ui::key_code_enter, mods=ui::mod_shift_key)
+    t.type_text("第二行")
+    t.key(ui::key_code_enter)
+    t.run_shown(200.0)
+    assert_true(words_open.untracked().is_none())
+    assert_true(marks.untracked().length() == 1 && marks.untracked()[0].words == "第一行\n第二行")
+    assert_true(pts_eq(marks.untracked()[0].pts, before.pts))
+    guard overlay_root.v is Some(root) else { panic("missing overlay") }
+    let stack = [root]
+    let mut kept_breaks = false
+    while stack.length() > 0 {
+      guard stack.pop() is Some(v) else { break }
+      if v.shows_words_now("第一行\n第二行") && v.words_breaks_now() { kept_breaks = true; break }
+      for child in v.kids() { stack.push(child) }
+    }
+    assert_true(kept_breaks)
+    let (xx, yy) = at(marks.untracked()[0])
+    t.tap(xx, yy)
+    t.tap(xx, yy)
+    t.run_shown(100.0)
+    assert_true(words_field.text() == "第一行\n第二行" && words_open.untracked().is_some())
+    commit_words()
+    overlay_tester_done(t)
+  }
+}
+
+test "reopening and shortening the first of two annotations hides its saved drawing" {
+  let t = overlay_tester()
+  sel.set(Some(Rect::{ x: 100, y: 100, w: 2600, h: 1600 }))
+  tool.set(Words)
+  capturing.set(true)
+  let first = "一段很长的文字说明，删除之后白框应该随文字缩短。\n第二行保留空白。"
+  open_words(450.0, 400.0)
+  words_field.set(first)
+  commit_words()
+  open_words(450.0, 900.0)
+  words_field.set("第二个框")
+  commit_words()
+  edit_mark_words(marks.untracked()[0])
+  t.run_shown(100.0)
+  t.key(ui::key_of_char('a'), mods=shortcut_mod())
+  t.type_text("短")
+  t.run_shown(100.0)
+  guard overlay_root.v is Some(root) else { panic("missing overlay") }
+  let stack = [root]
+  while stack.length() > 0 {
+    guard stack.pop() is Some(v) else { break }
+    assert_false(v.shows_words_now(first))
+    for child in v.kids() { stack.push(child) }
+  }
+  assert_true(picked_picture().is_none())
+  t.key(ui::key_code_enter)
+  t.key(ui::key_code_enter)
+  assert_true(capturing.untracked() && marks.untracked()[0].words == "短" && marks.untracked()[1].words == "第二个框")
+  capturing.set(false)
+  overlay_tester_done(t)
+}

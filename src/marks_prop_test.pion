@@ -1,4 +1,4 @@
-let prop_tools : Array[Tool] = [Box, Oval, Arrow, Line, Pen, Mosaic, MosaicBrush, Blur, Focus, Number, Words]
+let prop_tools : Array[Tool] = [Box, Oval, Arrow, Line, Polyline, Pen, Mosaic, MosaicBrush, Blur, Focus, Number, Words]
 
 fn gen_coord(r : Rng) -> Double {
   match r.int(0, 9) {
@@ -22,7 +22,9 @@ fn gen_words(r : Rng) -> String {
 
 fn gen_mark(r : Rng, t : Tool) -> Mark {
   let n = match t {
-    Number | Words => 1
+    Number => r.int(1, 2)
+    Words => 1
+    Polyline => r.int(2, 6)
     Pen | MosaicBrush => r.int(1, 12)
     _ => 2
   }
@@ -39,7 +41,7 @@ fn gen_mark(r : Rng, t : Tool) -> Mark {
     pts.push(p)
     last = p
   }
-  Mark::{ id: r.int(1, 1000), tool: t, pts, color: 0xD84A2FFFL, size: r.int(0, 2), n: r.int(0, 9), words: gen_words(r) }
+  Mark::{ badge: plain_badge, lettering: plain_lettering, id: r.int(1, 1000), tool: t, pts, color: 0xD84A2FFFL, size: r.int(0, 2), n: r.int(0, 9), words: gen_words(r) }
 }
 
 fn gen_any_mark(r : Rng) -> Mark {
@@ -69,6 +71,7 @@ fn tool_name(t : Tool) -> String {
     Oval => "Oval"
     Arrow => "Arrow"
     Line => "Line"
+    Polyline => "Polyline"
     Pen => "Pen"
     Highlighter => "Highlighter"
     Eraser => "Eraser"
@@ -174,11 +177,10 @@ test "prop: dragging a handle onto itself leaves the mark as it is" {
   let r = rng(15)
   for _ in 0..<4000 {
     let m = gen_any_mark(r)
-    let ends = [m.pts[0], m.pts[m.pts.length() - 1]]
     for h in mark_handles(m) {
       let (hx, hy, px, py) = h
       let m2 = reshaped(m, hx, hy, px, py)
-      if !pts_eq(m2.pts, ends) {
+      if !pts_eq(m2.pts, m.pts) {
         fail("reshaped not identity: \{mark_str(m)} handle (\{hx},\{hy})")
       }
     }

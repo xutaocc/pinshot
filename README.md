@@ -56,13 +56,13 @@ Settings and logs live in `~/Library/Application Support/PinShot/`. Releases are
 | Copy color under pointer | `C` | `C` |
 | Toggle background beautify | `B` | `B` |
 | Undo / Redo | `Ctrl+Z` / `Ctrl+Y` (`Ctrl+Shift+Z`) | `⌘Z` / `⇧⌘Z` |
-| Copy image | `Enter`, `Ctrl+C`, or double-click selection | `Enter`, `⌘C`, or double-click selection |
+| Copy image | Click Copy | Click Copy |
 | Save (PNG / JPEG) | `Ctrl+S` | `⌘S` |
 | Pin to screen | `Ctrl+T` | `⌘T` |
 | Extract text (OCR) | `Ctrl+O` | `⌘O` |
 | Scrolling screenshot | `Ctrl+L` | `⌘L` |
 | Screen recording | `Ctrl+R` | `⌘R` |
-| Clear selection / Quit | Right-click (twice to quit) or `Esc` | Right-click (twice to quit) or `Esc` |
+| Clear selection / Quit | Right-click to clear, `Esc` or × to close | Right-click to clear, `Esc` or × to close |
 
 ### Pins
 

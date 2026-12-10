@@ -2852,3 +2852,5 @@ void ps_update_region_frame(HWND hwnd, int rx, int ry, int rw, int rh, COLORREF 
   DeleteDC(mem);
   ReleaseDC(NULL, scr);
 }
+
+void ps_move_cursor(void) { SetCursor(LoadCursor(NULL, IDC_SIZEALL)); }

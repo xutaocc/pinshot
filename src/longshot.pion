@@ -1173,7 +1173,7 @@ fn long_copy_button(bar : view::View) -> Unit {
     .lines_up(view::Live::Is(Some(view::Along::Middle)))
     .presses(view::Live::Is(true))
     .cursor(view::Live::By(fn() { if !live() { None } else { Some(view::Cursor::Hand) } }))
-    .says(view::Live::By(fn() { Some(view::said(view::Role::Button, label=tr("复制 Enter"))) }))
+    .says(view::Live::By(fn() { Some(view::said(view::Role::Button, label=tr("复制"))) }))
     .on_press(fn() { if long_h.untracked() > 0 && !long_exporting.untracked() { long_copy() } })
     .ground(view::Live::By(fn() {
       if !live() {
@@ -1202,12 +1202,8 @@ fn long_keys() -> view::Keymap {
   let ch = fn(c : Char, action : String, mods : Int) { k(ui::key_of_char(c), action, mods) }
   view::Keymap::new([
     k(ui::key_escape, "close", 0),
-    k(ui::key_code_enter, "copy", 0),
     k(ui::key_space, "pause", 0),
     ch('r', "reset", shortcut_mod()),
-    ch('c', "copy", shortcut_mod()),
-    k(ui::key_code_copy, "copy", shortcut_mod()),
-    k(ui::key_code_copy, "copy", 0),
     ch('s', "save", shortcut_mod()),
     ch('t', "pin", shortcut_mod()),
     k(ui::key_code_up, "scroll-up", 0),

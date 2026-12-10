@@ -910,9 +910,6 @@ fn keys_page(p : view::View) -> Unit {
           key_box(r, 6)
         }, note=fn() { key_note(6) })
       }
-      set_row(g, "额外确认并复制", fn(r) {
-        key_box(r, 3)
-      }, note=fn() { key_note(3) }, note_ink=fn() { if key_trouble.get().0 == 3 { 0xF5A524FFL } else { set_muted } })
     } else {
       let choice_labels = fn(cs : Array[(String, Int, Int)]) -> Array[String] {
         let out : Array[String] = []
@@ -961,14 +958,6 @@ fn keys_page(p : view::View) -> Unit {
           )
         }, note=fn() { key_note(6) })
       }
-      set_row(g, "额外确认并复制", fn(r) {
-        choice(
-          r,
-          choice_labels(confirm_choices),
-          fn() { choice_of(confirm_choices, settings.get().confirm_key) },
-          fn(i) { change_settings(fn(s) { Settings::{ ..s, confirm_key: hotkey_of(confirm_choices[i]) } }) },
-        )
-      }, note=fn() { key_note(3) }, note_ink=fn() { set_muted })
     }
   })
   if keys_pressed_in() {

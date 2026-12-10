@@ -36,10 +36,5 @@ step '重新签名失败，请检查应用写入权限和构建时使用的签�
 codesign --force --sign "$identity" "$app"
 step '应用签名校验失败。' 'Signature verification failed.'
 codesign --verify --deep --strict "$app"
-step '屏幕录制权限重置失败。' 'Could not reset screen recording permission.'
-reset_ok=1
-tccutil reset ScreenCapture "$identifier" || reset_ok=0
 step '无法重新打开 PinShot。' 'Could not reopen PinShot.'
 open "$app"
-step 'PinShot 已重启，但屏幕录制权限重置失败。' 'PinShot restarted, but the screen recording permission reset failed.'
-(( reset_ok ))

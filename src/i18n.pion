@@ -26,6 +26,20 @@ fn tr(zh : String) -> String {
 
 fn make_en_words() -> Map[String, String] {
   let m : Map[String, String] = Map::new()
+  m["折线（单击添加拐点，双击结束）"] = "Polyline (click to add vertices, double-click to finish)"
+  m["虚线"] = "Dashed line"
+  m["不透明白底"] = "Opaque white background"
+  m["旋转文字"] = "Rotate text"
+  m["删除文字"] = "Delete text"
+  m["缩放文字"] = "Resize text"
+  m["编号加一"] = "Increase number"
+  m["编号减一"] = "Decrease number"
+  m["删除序号"] = "Delete number"
+  m["添加指针"] = "Add pointer"
+  m["移除指针"] = "Remove pointer"
+  m["编辑序号说明"] = "Edit number caption"
+  m["序号说明"] = "Number caption"
+  m["字母编号"] = "Alphabetic numbering"
   m["维护"] = "Maintenance"
   m["重新签名并重启…"] = "Re-sign and restart…"
   m["请先结束截图、录屏、导出或更新，再重新签名。"] = "Finish the capture, recording, export, or update before re-signing."

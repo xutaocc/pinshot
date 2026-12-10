@@ -10,6 +10,7 @@ enum Tool {
   Oval
   Arrow
   Line
+  Polyline
   Pen
   Highlighter
   Eraser
@@ -21,7 +22,26 @@ enum Tool {
   Words
 }
 
+#derive(Eq)
+struct BadgeStyle {
+  diameter : Int
+  letters : Bool
+}
+
+let plain_badge : BadgeStyle = { diameter: 0, letters: false }
+let badge_letters : signals::Signal[Bool] = signals::signal(false)
+
+#derive(Eq)
+struct Lettering {
+  angle : Double
+  font_size : Double
+}
+
+let plain_lettering : Lettering = { angle: 0.0, font_size: 0.0 }
+
 struct Mark {
+  lettering : Lettering
+  badge : BadgeStyle
   id : Int
   tool : Tool
   pts : Array[(Double, Double)]
@@ -50,6 +70,10 @@ let hl_colors : Array[Int64] = [0xFFD60AFFL, 0x4ADE80FFL, 0x60A5FAFFL, 0xF472B6F
 let color_now : signals::Signal[Int64] = signals::signal(0xD84A2FFFL)
 
 let hl_color_now : signals::Signal[Int64] = signals::signal(0xFFD60AFFL)
+
+// Words and Polyline use n == 1 for white backing and dashed strokes respectively.
+let words_backed : signals::Signal[Bool] = signals::signal(true)
+let poly_dashed : signals::Signal[Bool] = signals::signal(false)
 
 let size_now : signals::Signal[Int] = signals::signal(1)
 
@@ -181,10 +205,14 @@ fn new_mark(t : Tool, pts : Array[(Double, Double)]) -> Mark {
       }
     }
     most + 1
+  } else if (t == Words && words_backed.untracked()) || (is_line_tool(t) && poly_dashed.untracked()) {
+    1
   } else {
     0
   }
   Mark::{
+    lettering: plain_lettering,
+    badge: { ..plain_badge, letters: t == Number && badge_letters.untracked() },
     id: mark_ids.v,
     tool: t,
     pts,
@@ -244,15 +272,56 @@ fn mark_layers(m : Mark, k : Double) -> Array[pixels::VectorPath] {
       let (x1, y1) = m.pts[m.pts.length() - 1]
       [stroke_layer(oval_path(dmin(x0, x1), dmin(y0, y1), (x1 - x0).abs(), (y1 - y0).abs()), m.color, w)]
     }
-    Arrow => {
-      let sw = w * 0.88
-      let d = arrow_path(m.pts[0], m.pts[m.pts.length() - 1], w, k=k)
-      if d == "" { [] } else { [stroke_layer(d, m.color, sw)] }
+    Arrow | Line => {
+      let pts = line_samples(m)
+      let layers = mark_layers({ ..m, tool: Polyline, pts }, k)
+      if m.tool == Arrow {
+        let (bx, by) = pts[pts.length() - 1]
+        let (px, py) = pts[pts.length() - 2]
+        let dx = bx - px
+        let dy = by - py
+        let len = (dx * dx + dy * dy).sqrt()
+        let (ax, ay) = m.pts[0]
+        let head = dmin(w * 2.8 + 3.0 * k, ((bx - ax) * (bx - ax) + (by - ay) * (by - ay)).sqrt() * 0.42)
+        if len > 0.0 {
+          let ux = dx / len
+          let uy = dy / len
+          let x = bx - head * ux
+          let y = by - head * uy
+          let wing = head * 0.52
+          layers.push(fill_layer("M\{num(bx)} \{num(by)}L\{num(x - uy * wing)} \{num(y + ux * wing)}L\{num(x + uy * wing)} \{num(y - ux * wing)}Z", m.color))
+        }
+      }
+      layers
     }
-    Line => {
-      let (ax, ay) = m.pts[0]
-      let (bx, by) = m.pts[m.pts.length() - 1]
-      [stroke_layer("M\{num(ax)} \{num(ay)}L\{num(bx)} \{num(by)}", m.color, w)]
+    Polyline => {
+      let path = StringBuilder::new()
+      let mut phase = 0.0
+      let period = 6.0 * w
+      path.write_string("M\{num(m.pts[0].0)} \{num(m.pts[0].1)}")
+      for i in 1..<m.pts.length() {
+        let (ax, ay) = m.pts[i - 1]
+        let (bx, by) = m.pts[i]
+        if m.n == 0 {
+          path.write_string("L\{num(bx)} \{num(by)}")
+        } else {
+          let dx = bx - ax
+          let dy = by - ay
+          let len = (dx * dx + dy * dy).sqrt()
+          let mut pos = 0.0
+          while pos < len {
+            let ink = phase < 3.5 * w
+            let boundary = if ink { 3.5 * w } else { period }
+            let run = dmin(len - pos, boundary - phase)
+            pos += run
+            phase += run
+            let cmd = if ink { "L" } else { "M" }
+            path.write_string(cmd + "\{num(ax + dx * pos / len)} \{num(ay + dy * pos / len)}")
+            if phase >= period - 0.000001 { phase = 0.0 }
+          }
+        }
+      }
+      [stroke_layer(path.to_string(), m.color, w)]
     }
     Pen => {
       let sb = StringBuilder::new()
@@ -302,11 +371,35 @@ fn mark_layers(m : Mark, k : Double) -> Array[pixels::VectorPath] {
     }
     Number => {
       let (cx, cy) = m.pts[0]
-      let r = number_pt(m.size) * k / 2.0
-      [
-        fill_layer(circle_path(cx, cy, r + k), 0xFFFFFFFFL),
-        fill_layer(circle_path(cx, cy, r), m.color),
-      ]
+      let r = badge_diameter(m) * k / 2.0
+      let layers : Array[pixels::VectorPath] = []
+      if m.words != "" {
+        let (left, _, _, _) = badge_caption_box(m, k)
+        let end_y = cy + r * 1.2
+        let start_x = cx + r * 0.76
+        let start_y = cy + r * 0.65
+        let elbow = start_x + end_y - start_y
+        layers.push(stroke_layer("M\{num(start_x)} \{num(start_y)}L\{num(elbow)} \{num(end_y)}H\{num(left + k)}", m.color, 2.0 * k))
+      }
+      if m.pts.length() > 1 {
+        let (tx, ty) = m.pts[1]
+        let dx = tx - cx
+        let dy = ty - cy
+        let len = (dx * dx + dy * dy).sqrt()
+        if len > r + k {
+          let ux = dx / len
+          let uy = dy / len
+          let head = dmin(r * 0.72, (len - r) * 0.55)
+          let base_x = tx - ux * head
+          let base_y = ty - uy * head
+          let wing = head * 0.52
+          layers.push(fill_layer("M\{num(tx)} \{num(ty)}L\{num(base_x - uy * wing)} \{num(base_y + ux * wing)}L\{num(base_x + uy * wing)} \{num(base_y - ux * wing)}Z", m.color))
+          layers.push(stroke_layer("M\{num(cx + ux * (r + k))} \{num(cy + uy * (r + k))}L\{num(base_x)} \{num(base_y)}", m.color, dmin(w, head * 0.55)))
+        }
+      }
+      layers.push(fill_layer(circle_path(cx, cy, r + k), 0xFFFFFFFFL))
+      layers.push(fill_layer(circle_path(cx, cy, r), m.color))
+      layers
     }
     Mosaic => mosaic_layers(m, k)
     MosaicBrush => mosaic_brush_layers(m, k)
@@ -687,7 +780,7 @@ fn mark_hit(m : Mark, x : Double, y : Double, k : Double, inside : Bool) -> Bool
     line_pt(m.size)
   }) * k / 2.0 + 5.0 * k
   match m.tool {
-    Line | Arrow => to_segment(x, y, m.pts[0], m.pts[m.pts.length() - 1]) <= reach
+    Line | Arrow => mark_hit({ ..m, tool: Polyline, pts: line_samples(m) }, x, y, k, inside)
     Highlighter if m.n == 1 => {
       let pad = 3.0 * k
       let mut i = 0
@@ -701,7 +794,7 @@ fn mark_hit(m : Mark, x : Double, y : Double, k : Double, inside : Bool) -> Bool
       }
       false
     }
-    Pen | Highlighter | MosaicBrush => {
+    Polyline | Pen | Highlighter | MosaicBrush => {
       if m.pts.length() == 1 {
         return to_segment(x, y, m.pts[0], m.pts[0]) <= reach
       }
@@ -765,17 +858,17 @@ fn mark_hit(m : Mark, x : Double, y : Double, k : Double, inside : Bool) -> Bool
     }
     Number => {
       let (cx, cy) = m.pts[0]
-      let r = number_pt(m.size) * k / 2.0 + 2.0 * k
-      (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r
+      let r = badge_diameter(m) * k / 2.0 + 2.0 * k
+      badge_caption_hit(m, x, y, k) ||
+      (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r ||
+        (m.pts.length() > 1 && to_segment(x, y, m.pts[0], m.pts[1]) <= reach)
     }
     Words => {
-      let (wx, wy) = m.pts[0]
-      let size = words_pt(m.size) * k
-      let mut wide = 0.0
-      for c in str_chars(m.words) {
-        wide += if c.to_int() >= 0x2E80 { size } else { size * 0.6 }
-      }
-      x >= wx - 3.0 * k && x <= wx + wide + 6.0 * k && y >= wy - 3.0 * k && y <= wy + size * 1.3 + 3.0 * k
+      let f = words_frame(m, k)
+      let (u, v) = f.local_point(x, y)
+      (u.abs() <= f.hw + 3.0 * k && v.abs() <= f.hh + 3.0 * k) ||
+        (m.pts.length() == 2 && to_segment(x, y, f.pointer_start(m.pts[1]), m.pts[1]) <= reach)
+
     }
     Move | Eraser => false
   }
@@ -801,7 +894,7 @@ fn moved_by(m : Mark, dx : Double, dy : Double) -> Mark {
 }
 
 test "mark hit" {
-  let line = Mark::{ id: 1, tool: Line, pts: [(0.0, 0.0), (100.0, 0.0)], color: 0L, size: 1, n: 0, words: "" }
+  let line = Mark::{ badge: plain_badge, lettering: plain_lettering, id: 1, tool: Line, pts: [(0.0, 0.0), (100.0, 0.0)], color: 0L, size: 1, n: 0, words: "" }
   assert_true(mark_hit(line, 50.0, 4.0, 1.0, false))
   assert_false(mark_hit(line, 50.0, 30.0, 1.0, false))
   let box = Mark::{ ..line, tool: Box, pts: [(0.0, 0.0), (100.0, 100.0)] }
@@ -816,7 +909,7 @@ test "mark hit" {
 }
 
 test "oval hit: a flat ellipse does not grab presses past its ends" {
-  let m = Mark::{ id: 1, tool: Oval, pts: [(0.0, 0.0), (200.0, 20.0)], color: 0L, size: 1, n: 0, words: "" }
+  let m = Mark::{ badge: plain_badge, lettering: plain_lettering, id: 1, tool: Oval, pts: [(0.0, 0.0), (200.0, 20.0)], color: 0L, size: 1, n: 0, words: "" }
   assert_false(mark_hit(m, 230.0, 10.0, 1.0, false))
   assert_false(mark_hit(m, 230.0, 10.0, 1.0, true))
   assert_true(mark_hit(m, 200.0, 10.0, 1.0, false))
@@ -842,18 +935,55 @@ fn mark_index(id : Int) -> Option[Int] {
   None
 }
 
+// The third stored point lies on the curve at t = 0.5, directly under the drag handle.
+fn line_mid(m : Mark) -> (Double, Double) {
+  if m.pts.length() > 2 { return m.pts[2] }
+  ((m.pts[0].0 + m.pts[1].0) * 0.5, (m.pts[0].1 + m.pts[1].1) * 0.5)
+}
+
+fn line_samples(m : Mark) -> Array[(Double, Double)] {
+  if m.pts.length() < 3 { return m.pts }
+  let (ax, ay) = m.pts[0]
+  let (bx, by) = m.pts[1]
+  let (mx, my) = m.pts[2]
+  let dx = mx - (ax + bx) * 0.5
+  let dy = my - (ay + by) * 0.5
+  let steps = (2.0 * dmax(1.0, dmax(dx.abs(), dy.abs()).sqrt().ceil())).to_int()
+  let pts : Array[(Double, Double)] = []
+  for i in 0..<(steps + 1) {
+    let t = i.to_double() / steps.to_double()
+    let bend = 4.0 * t * (1.0 - t)
+    pts.push((ax + t * (bx - ax) + bend * dx, ay + t * (by - ay) + bend * dy))
+  }
+  pts
+}
+
 fn mark_handles(m : Mark) -> Array[(Int, Int, Double, Double)] {
   let (x0, y0) = m.pts[0]
   let (x1, y1) = m.pts[m.pts.length() - 1]
   match m.tool {
-    Line | Arrow => [(0, 0, x0, y0), (1, 1, x1, y1)]
+    Number | Words if m.pts.length() == 2 => [(1, 1, x1, y1)]
+    Polyline => {
+      let handles : Array[(Int, Int, Double, Double)] = []
+      for i, p in m.pts { handles.push((i, i, p.0, p.1)) }
+      handles
+    }
+    Line | Arrow => {
+      let (mx, my) = line_mid(m)
+      [(0, 0, x0, y0), (1, 1, m.pts[1].0, m.pts[1].1), (2, 2, mx, my)]
+    }
     Box | Oval | Mosaic | Blur | Focus => [(0, 0, x0, y0), (1, 0, x1, y0), (1, 1, x1, y1), (0, 1, x0, y1)]
     _ => []
   }
 }
 
 fn reshaped(m : Mark, hx : Int, hy : Int, x : Double, y : Double) -> Mark {
-  let pts = [m.pts[0], m.pts[m.pts.length() - 1]]
+  let pts = m.pts.copy()
+  if hx == 2 && (m.tool == Line || m.tool == Arrow) && pts.length() == 2 {
+    let mid = line_mid(m)
+    if mid.0 == x && mid.1 == y { return m }
+    pts.push((x, y))
+  }
   pts[hx] = (x, pts[hx].1)
   pts[hy] = (pts[hy].0, y)
   { ..m, pts, }
@@ -875,6 +1005,8 @@ fn restyle_selected(c? : Int64, s? : Int) -> Unit {
   let m = marks.untracked()[i]
   let m2 = Mark::{
     ..m,
+    lettering: if s.is_some() { { ..m.lettering, font_size: 0.0 } } else { m.lettering },
+    badge: if s.is_some() { { ..m.badge, diameter: 0 } } else { m.badge },
     color: match c {
       Some(c) => c
       None => m.color
@@ -884,7 +1016,7 @@ fn restyle_selected(c? : Int64, s? : Int) -> Unit {
       None => m.size
     },
   }
-  if m2.color != m.color || m2.size != m.size {
+  if m2.color != m.color || m2.size != m.size || m2.badge != m.badge || m2.lettering != m.lettering {
     replace_mark(i, m2)
   }
 }
@@ -1023,7 +1155,7 @@ fn nudge_selected(dx : Double, dy : Double) -> Bool {
 }
 
 test "reshaped" {
-  let box = Mark::{ id: 1, tool: Box, pts: [(0.0, 0.0), (100.0, 100.0)], color: 0L, size: 1, n: 0, words: "" }
+  let box = Mark::{ badge: plain_badge, lettering: plain_lettering, id: 1, tool: Box, pts: [(0.0, 0.0), (100.0, 100.0)], color: 0L, size: 1, n: 0, words: "" }
   let b = reshaped(box, 1, 0, 150.0, -20.0)
   assert_true(b.pts.length() == 2 && b.pts[0].0 == 0.0 && b.pts[0].1 == -20.0 && b.pts[1].0 == 150.0 && b.pts[1].1 == 100.0)
   let line = Mark::{ ..box, tool: Line }
@@ -1035,17 +1167,17 @@ fn mark_box(m : Mark, k : Double) -> (Double, Double, Double, Double) {
   match m.tool {
     Number => {
       let (cx, cy) = m.pts[0]
-      let r = number_pt(m.size) * k / 2.0
-      (cx - r, cy - r, cx + r, cy + r)
+      let r = badge_diameter(m) * k / 2.0
+      let (tx, ty) = m.pts[m.pts.length() - 1]
+      let (_, top, right, bottom) = badge_caption_box(m, k)
+      (dmin(cx - r, tx), dmin(dmin(cy - r, ty), top), dmax(dmax(cx + r, tx), if m.words == "" { cx } else { right }), dmax(dmax(cy + r, ty), bottom))
     }
     Words => {
-      let (wx, wy) = m.pts[0]
-      let size = words_pt(m.size) * k
-      let mut wide = 0.0
-      for c in str_chars(m.words) {
-        wide += if c.to_int() >= 0x2E80 { size } else { size * 0.6 }
-      }
-      (wx, wy, wx + wide + 3.0 * k, wy + size * 1.3)
+      let f = words_frame(m, k)
+      let dx = f.hw * f.cos_a.abs() + f.hh * f.sin_a.abs()
+      let dy = f.hw * f.sin_a.abs() + f.hh * f.cos_a.abs()
+      let tip = m.pts[m.pts.length() - 1]
+      (dmin(f.cx - dx, tip.0), dmin(f.cy - dy, tip.1), dmax(f.cx + dx, tip.0), dmax(f.cy + dy, tip.1))
     }
     _ => {
       let half = if m.tool == Highlighter && m.n == 1 {
@@ -1063,7 +1195,8 @@ fn mark_box(m : Mark, k : Double) -> (Double, Double, Double, Double) {
       let mut y0 = m.pts[0].1
       let mut x1 = x0
       let mut y1 = y0
-      for p in m.pts {
+      let points = if m.tool == Line || m.tool == Arrow { line_samples(m) } else { m.pts }
+      for p in points {
         x0 = dmin(x0, p.0)
         y0 = dmin(y0, p.1)
         x1 = dmax(x1, p.0)

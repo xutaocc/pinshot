@@ -10,23 +10,81 @@ let words_open : signals::Signal[Option[(Double, Double)]] = signals::signal_by(
   }
 })
 
+let words_target : signals::Ref[Option[Mark]] = signals::ref_new(None)
+
 let words_field : ui::Field = ui::Field::new()
 
 let words_typed : signals::Signal[String] = signals::signal("")
 
 fn open_words(x : Double, y : Double) -> Unit {
+  words_target.v = None
   words_field.set("")
   words_typed.set("")
   let size = words_pt(size_now.untracked()) * mon_scale.untracked()
   words_open.set(Some((x, y - size * 0.65)))
 }
 
+let words_pad_x : Double = 6.0
+
+fn edit_mark_words(m : Mark) -> Unit {
+  let k = mon_scale.untracked()
+  let (left, top) = if m.tool == Number {
+    let (x, y, _, _) = badge_caption_box(m, k)
+    (x, y)
+  } else {
+    let f = words_frame(m, k)
+    (f.cx - f.hw, f.cy - f.hh)
+  }
+  words_target.v = Some(m)
+  words_field.set(m.words)
+  words_typed.set(m.words)
+  words_open.set(Some((clamp(left, 0.0, dmax(0.0, mon.v.w.to_double() - 140.0 * k)), top)))
+}
+
+let last_words_tap : signals::Ref[(Int, Double, Double, Double)] = signals::ref_new((-1, 0.0, 0.0, 0.0))
+
+fn tap_mark_words(m : Mark, x : Double, y : Double) -> Unit {
+  let k = mon_scale.untracked()
+  let inside = match m.tool {
+    Words => {
+      let f = words_frame(m, k)
+      let (u, v) = f.local_point(x, y)
+      u.abs() <= f.hw && v.abs() <= f.hh
+    }
+    Number => {
+      let (cx, cy) = m.pts[0]
+      let radius = badge_diameter(m) * k / 2.0
+      badge_caption_hit(m, x, y, k) ||
+        (x - cx) * (x - cx) + (y - cy) * (y - cy) <= radius * radius
+    }
+    _ => false
+  }
+  let (id, at, px, py) = last_words_tap.v
+  let now = ps_now_ms()
+  if inside && id == m.id && now - at <= 500.0 && (x - px).abs() <= 4.0 * k && (y - py).abs() <= 4.0 * k {
+    last_words_tap.v = (-1, 0.0, 0.0, 0.0)
+    edit_mark_words(m)
+  } else {
+    last_words_tap.v = (if inside { m.id } else { -1 }, now, x, y)
+  }
+}
+
 fn commit_words() -> Unit {
   match words_open.untracked() {
     Some(at) => {
-      let text = words_field.text().trim()
+      let raw = words_field.text()
+      let text = if raw.trim() == "" { "" } else { raw }
       words_open.set(None)
-      if text != "" {
+      if words_target.v is Some(target) {
+        words_target.v = None
+        if mark_index(target.id) is Some(i) {
+          let m = marks.untracked()[i]
+          if text == "" && m.tool == Words {
+            selected.set(Some(m.id))
+            let _ = delete_selected()
+          } else if m.words != text { replace_mark(i, { ..m, words: text }) }
+        }
+      } else if text != "" {
         let m = new_mark(Words, [at])
         add_mark({ ..m, words: text })
       }
@@ -50,6 +108,14 @@ fn words_editor(layer : view::View) -> Unit {
     let _ = b.over(view::Live::Is(true)).presses(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Start)))
     let _ = b.box(fn(f) {
       let k = signals::untracked(fn() { mon_scale.get() })
+      let target = words_target.v
+      let caption = target is Some(m) && m.tool == Number
+      let size = match target {
+        Some(m) if caption => badge_diameter(m) * 0.54
+        Some(m) => words_font_size(m)
+        None => words_pt(size_now.untracked())
+      }
+      let color = match target { Some(m) => m.color; None => color_now.untracked() }
       let _ = f
       .offset(view::Live::By(fn() {
         match words_open.get() {
@@ -57,24 +123,29 @@ fn words_editor(layer : view::View) -> Unit {
           None => (0.0, 0.0)
         }
       }))
-      .width(view::Live::By(fn() { Some(words_box_w(words_typed.get(), words_pt(size_now.get()))) }))
-      .padding(view::Live::Is((4.0, 2.0, 4.0, 2.0)))
-      .ground(view::Live::Is(0x0000004DL))
+      .width(view::Live::By(fn() {
+        let left = match words_open.get() { Some(at) => at.0 / k; None => 0.0 }
+        Some(dmin(words_box_w(words_typed.get(), size), dmax(1.0, mon.v.w.to_double() / k - left)))
+      }))
+      .padding(view::Live::Is((words_pad_x, 2.0, words_pad_x, 2.0)))
+      .ground(view::Live::By(fn() {
+        let backed = match target { Some(m) => caption || m.n == 1; None => words_backed.get() }
+        if backed { 0xFFFFFFFFL } else { 0x0000004DL }
+      }))
       .edge(view::Live::Is((1.0, 0xFFFFFFB3L)))
       .radius(view::Live::Is(3.0))
-      let size = signals::untracked(fn() { words_pt(size_now.get()) })
-      let color = signals::untracked(fn() { color_now.get() })
       let node = ui::field(
         f,
         words_field,
-        placeholder=signals::untracked(fn() { tr("输入文字") }),
+        placeholder=signals::untracked(fn() { tr(if caption { "序号说明" } else { "输入文字" }) }),
         font_size=size,
         line=(size * 1.3).round(),
         max_lines=12,
         color=color,
-        placeholder_color=0xFFFFFF99L,
+        placeholder_color=0x808080FFL,
         caret_color=color,
-        enter_sends=false,
+        enter_sends=true,
+        submitted=fn(_) { commit_words() },
         edited=fn(t) { words_typed.set(t) },
       )
       ignore(node)

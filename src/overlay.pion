@@ -73,6 +73,7 @@ fn overlay_cursor() -> Option[view::Cursor] {
   }
   match hand.get() {
     Drawing(_, _) | Marking | Erasing(_, _, _, _) => return Some(view::Cursor::Crosshair)
+    Dragging(_, _, m, _, _, -1, _) if m.tool == Words || m.tool == Number => return Some(view::Cursor::Grab)
     Moving(_, _, _) | Dragging(_, _, _, _, _, -1, _) => return Some(view::Cursor::Arrow)
     Dragging(_, _, _, _, _, _, _) => return Some(view::Cursor::Crosshair)
     Sizing(hx, hy, _) => return Some(side_cursor((hx, hy)))
@@ -82,7 +83,8 @@ fn overlay_cursor() -> Option[view::Cursor] {
     None => Some(view::Cursor::Crosshair)
     Some(r) => {
       let (x, y) = pointer_px.get()
-      if selected_handle_at(x, y).is_some() {
+      if selected_handle_at(x, y) is Some((_, hx, _)) {
+        if hx == words_resize { return Some(view::Cursor::ResizeNWSE) }
         return Some(view::Cursor::Crosshair)
       }
       let t = tool.get()
@@ -96,6 +98,10 @@ fn overlay_cursor() -> Option[view::Cursor] {
             }
           } else if t == Pen || t == Eraser {
             Some(view::Cursor::Crosshair)
+          } else if mark_at(x, y, false) is Some(i) && (marks.get()[i].tool == Words || marks.get()[i].tool == Number) {
+            Some(view::Cursor::Grab)
+          } else if t == Words {
+            Some(view::Cursor::IBeam)
           } else if t == Move || mark_at(x, y, false).is_some() {
             Some(view::Cursor::Arrow)
           } else {
@@ -328,7 +334,7 @@ fn overlay_arm_discard(why : String, at~ : Option[(Double, Double)] = None) -> U
 fn overlay_window(root : view::View) -> Unit {
   overlay_root.v = Some(root)
   root.tree.hand_over_presses(false)
-  let _ = root.ground(view::Live::Is(0x000000FFL)).keymap(view::Live::By(fn() { overlay_keys(settings.get().confirm_key) }))
+  let _ = root.ground(view::Live::Is(0x000000FFL)).keymap(view::Live::By(fn() { overlay_keys() }))
   overlay_actions(root)
   // (seen once its first frame with the picture is on the screen: on Windows ps_cloak(0, 0) uncloaks inside
   // held_shown_now() only after Present + GPU finish + DwmFlush so a cold first frame can never flash black)
@@ -367,6 +373,7 @@ fn overlay_window(root : view::View) -> Unit {
     }
   })
   root.reacts(fn() { (tool.get(), sel.get()) }, fn(st) {
+    if st.0 != Polyline { finish_poly() }
     if st.0 == Highlighter && st.1.is_some() {
       hl_ocr_ensure()
     }
@@ -381,6 +388,7 @@ fn overlay_window(root : view::View) -> Unit {
         Some((x, y)) => {
           let (px, py) = to_px(x, y)
           pointer_px.set((px, py))
+          if hand.untracked() is Free { poly_preview(px, py) }
           match cap_text.untracked() {
             Some(p) => cap_text_hover(p, px, py)
             None => ()
@@ -389,6 +397,7 @@ fn overlay_window(root : view::View) -> Unit {
         None => ()
       }
     })
+    .on_wheel_moves(badge_wheel)
     .on_drag(fn(d) { stage_drag(d) })
     .on_menu(fn(m) { step_back(at=Some((m.x, m.y))) })
     let _ = stage.box(fn(p) {
@@ -424,7 +433,7 @@ impl Eq for Mark {
 }
 
 fn same_mark(a : Mark, b : Mark) -> Bool {
-  if a.id != b.id || a.tool != b.tool || a.color != b.color || a.size != b.size || a.n != b.n || a.words != b.words || a.pts.length() != b.pts.length() {
+  if a.lettering != b.lettering || a.badge != b.badge || a.id != b.id || a.tool != b.tool || a.color != b.color || a.size != b.size || a.n != b.n || a.words != b.words || a.pts.length() != b.pts.length() {
     return false
   }
   for i, p in a.pts {
@@ -475,10 +484,23 @@ fn marks_layer(parent : view::View, editing~ : Bool) -> Unit {
         }))
       })
     }
-    layer.each(fn() { marks.get() }, fn(m) { m.id }, fn(row, m) {
+    layer.each(fn() {
+      let all = marks.get()
+      if editing && words_open.get().is_some() && words_target.v is Some(target) {
+        let visible : Array[Mark] = []
+        for m in all { if m.id != target.id { visible.push(m) } }
+        visible
+      } else { all }
+    }, fn(m) { m.id }, fn(row, m) {
       let _ = row.over(view::Live::Is(true)).presses(view::Live::Is(false))
       mark_node(row, signals::untracked(fn() { m.get() }))
     }, at_once=true)
+    if editing {
+      layer.show(fn() { words_open.get().is_some() && words_target.v is Some(m) && m.tool == Number }, fn(b) {
+        let _ = b.over(view::Live::Is(true)).presses(view::Live::Is(false))
+        if words_target.v is Some(m) { mark_node(b, { ..m, words: "" }) }
+      }, at_once=true)
+    }
     let _ = layer.box(fn(d) {
       let _ = d.over(view::Live::Is(true)).presses(view::Live::Is(false))
       let draft_seq = signals::ref_new(0)
@@ -496,6 +518,8 @@ fn marks_layer(parent : view::View, editing~ : Bool) -> Unit {
     })
     if editing {
       let _ = layer.box(fn(h) { let _ = h.over(view::Live::Is(true)).presses(view::Live::Is(false)).picture(view::Live::By(picked_picture)) })
+      words_controls(layer)
+      badge_controls(layer)
       words_editor(layer)
     }
   })
@@ -513,7 +537,8 @@ fn mark_node(b : view::View, m : Mark) -> Unit {
       let _ = b.picture(view::Live::Is(Some(pixels::Vector::{ w, h, layers })))
       if m.tool == Number {
         let (cx, cy) = m.pts[0]
-        let d = number_pt(m.size)
+        let d = badge_diameter(m)
+        let label = badge_label(m)
         let _ = b.box(fn(n) {
           let _ = n
           .width(view::Live::Is(Some(d)))
@@ -523,15 +548,16 @@ fn mark_node(b : view::View, m : Mark) -> Unit {
           .lies_along(view::Live::Is(view::Lies::Middle))
           let _ = n.box(fn(t) {
             let _ = t
-            .words(view::Live::Is(m.n.to_string()), look=view::WordsLook::{ ..view::words_plain,
-              size: d * 0.56,
+            .words(view::Live::Is(label), look=view::WordsLook::{ ..view::words_plain,
+              size: dmin(d * 0.56, d * 1.35 / label.length().to_double()),
               weight: 700,
               line: d * 0.7,
               wrap: false,
             })
-            .ink(view::Live::Is(if m.color == 0xFFFFFFFFL { 0x111214FFL } else { 0xFFFFFFFFL }))
+            .ink(view::Live::Is(if ((m.color >> 24) & 255L) * 299L + ((m.color >> 16) & 255L) * 587L + ((m.color >> 8) & 255L) * 114L >= 155000L { 0x111214FFL } else { 0xFFFFFFFFL }))
           })
         })
+        badge_caption(b, m, k)
       }
     }
   }
@@ -563,13 +589,27 @@ fn blur_mark(b : view::View, m : Mark, k : Double) -> Unit {
 }
 
 fn words_mark(b : view::View, m : Mark, k : Double) -> Unit {
-  let (x, y) = m.pts[0]
-  let size = words_pt(m.size)
+  let f = words_frame(m, k)
+  let size = words_font_size(m)
+  if m.pts.length() == 2 {
+    let d = arrow_path(f.pointer_start(m.pts[1]), m.pts[1], 3.5 * k, k=k)
+    let _ = b.picture(view::Live::Is(Some(pixels::Vector::{ w: mon.v.w.to_double(), h: mon.v.h.to_double(), layers: [stroke_layer(d, m.color, 3.0 * k)] })))
+  }
+  let _ = b.lines_up(view::Live::Is(Some(view::Along::Start)))
   let _ = b.box(fn(t) {
     let _ = t
-    .offset(view::Live::Is((x / k + 1.0, y / k)))
-    .words(view::Live::Is(m.words), look=view::WordsLook::{ ..view::words_plain, size, weight: 400, line: (size * 1.3).round(), wrap: false })
-    .ink(view::Live::Is(m.color))
+    .over_at(view::Live::Is((Some((f.cx - f.hw) / k), Some((f.cy - f.hh) / k), None, None)))
+    .width(view::Live::Is(Some(2.0 * f.hw / k)))
+    .height(view::Live::Is(Some(2.0 * f.hh / k)))
+    .turn(view::Live::Is(m.lettering.angle))
+    .ground(view::Live::Is(if m.n == 1 { 0xFFFFFFFFL } else { 0L }))
+    .radius(view::Live::Is(3.0))
+    .padding(view::Live::Is((words_pad_x, if m.n == 1 { 2.0 } else { 0.0 }, words_pad_x, if m.n == 1 { 2.0 } else { 0.0 })))
+    let _ = t.box(fn(label) {
+      let _ = label.words_breaks(view::Live::Is(true))
+      .words(view::Live::Is(m.words), look=view::WordsLook::{ ..view::words_plain, size, weight: 400, line: (size * 1.3).round(), wrap: false })
+      .ink(view::Live::Is(m.color))
+    })
   })
 }
 
@@ -775,11 +815,14 @@ fn dragged(m : Mark, dx : Double, dy : Double) -> Mark {
 }
 
 fn held_to(m : Mark, hx : Int, hy : Int, x0 : Double, y0 : Double, x : Double, y : Double) -> Mark {
+  if m.tool == Words && (hx == words_rotate || hx == words_resize) {
+    return transform_words(m, hx, x0, y0, x, y, mon_scale.untracked())
+  }
   if hx < 0 {
     return dragged(m, x - x0, y - y0)
   }
-  let (x, y) = if (m.tool == Line || m.tool == Arrow) && ps_shift_down() == 1 {
-    let (ox, oy) = m.pts[if hx == 0 { m.pts.length() - 1 } else { 0 }]
+  let (x, y) = if (m.tool == Line || m.tool == Arrow) && hx < 2 && ps_shift_down() == 1 {
+    let (ox, oy) = m.pts[1 - hx]
     snap45(ox, oy, x, y)
   } else {
     (x, y)
@@ -790,7 +833,17 @@ fn held_to(m : Mark, hx : Int, hy : Int, x0 : Double, y0 : Double, x : Double, y
 fn selected_handle_at(x : Double, y : Double) -> Option[(Int, Int, Int)] {
   guard selected.get() is Some(id) && mark_index(id) is Some(i) else { return None }
   let reach = 7.0 * mon_scale.untracked()
-  for h in mark_handles(marks.untracked()[i]) {
+  let m = marks.untracked()[i]
+  if m.tool == Words {
+    let f = words_frame(m, mon_scale.untracked())
+    for h in [words_rotate, words_resize] {
+      let (px, py) = f.corner(if h == words_rotate { 0 } else { 3 })
+      if (x - px).abs() <= 8.0 * mon_scale.untracked() && (y - py).abs() <= 8.0 * mon_scale.untracked() {
+        return Some((i, h, h))
+      }
+    }
+  }
+  for h in mark_handles(m) {
     let (hx, hy, px, py) = h
     if (x - px).abs() <= reach && (y - py).abs() <= reach {
       return Some((i, hx, hy))
@@ -830,7 +883,14 @@ fn press_down(x : Double, y : Double) -> Unit {
       match handle_at(r, x, y) {
         Some((0, 0)) => {
           let cur_tool = tool.untracked()
-          if cur_tool == Eraser {
+          if cur_tool == Polyline {
+            hand.set(Marking)
+            if draft.untracked().is_none() {
+              selected.set(None)
+              poly_last_click.v = (0.0, 0.0, 0.0)
+              draft.set(Some(new_mark(Polyline, [(x, y), (x, y)])))
+            }
+          } else if cur_tool == Eraser {
             selected.set(None)
             let before = marks.untracked()
             let hit = erase_pen_segment(x, y, x, y)
@@ -860,7 +920,7 @@ fn press_down(x : Double, y : Double) -> Unit {
                 selected.set(None)
                 match cur_tool {
                   Move => hand.set(Moving(x, y, r))
-                  Number | Words => hand.set(Marking)
+                  Words => hand.set(Marking)
                   t => {
                     hand.set(Marking)
                     let start = if t == Mosaic {
@@ -930,6 +990,7 @@ fn press_moved(x : Double, y : Double) -> Unit {
     Marking =>
       match draft.untracked() {
         Some(m) => {
+          if m.tool == Polyline { poly_preview(x, y); return }
           let (cx, cy) = clamp_to_sel(x, y)
           let (cx, cy) = if m.tool == Mosaic {
             let cell = dmax(2.0, (mosaic_pt(m.size) * mon_scale.untracked()).round())
@@ -997,47 +1058,53 @@ fn clamp_to_sel(x : Double, y : Double) -> (Double, Double) {
   }
 }
 
-let last_click : signals::Ref[(Double, Double, Double)] = signals::ref_new((0.0, 0.0, 0.0))
+let poly_last_click : signals::Ref[(Double, Double, Double)] = signals::ref_new((0.0, 0.0, 0.0))
 
-let last_click_undo : signals::Ref[Bool] = signals::ref_new(false)
-
-fn second_click(x : Double, y : Double) -> Bool {
+fn poly_second_click(x : Double, y : Double) -> Bool {
   let t = ps_now_ms()
-  let (lt, lx, ly) = last_click.v
+  let (lt, lx, ly) = poly_last_click.v
   let reach = 4.0 * mon_scale.untracked()
   if t - lt <= 500.0 && (x - lx).abs() <= reach && (y - ly).abs() <= reach {
-    last_click.v = (0.0, 0.0, 0.0)
+    poly_last_click.v = (0.0, 0.0, 0.0)
     true
   } else {
-    last_click.v = (t, x, y)
+    poly_last_click.v = (t, x, y)
     false
   }
 }
 
+// The last point follows the pointer. Only fixed vertices enter undo history.
+fn poly_preview(x : Double, y : Double) -> Unit {
+  guard draft.untracked() is Some(m) && m.tool == Polyline else { return }
+  let pts = m.pts.copy()
+  pts[pts.length() - 1] = clamp_to_sel(x, y)
+  draft.set(Some({ ..m, pts, }))
+}
+
+fn finish_poly() -> Unit {
+  if hand.untracked() is Dragging(_, _, _, _, _, _, _) { return }
+  guard draft.untracked() is Some(m) && m.tool == Polyline else { return }
+  let pts = m.pts.copy()
+  let _ = pts.pop()
+  draft.set(None)
+  if pts.length() >= 2 { add_mark({ ..m, pts, }) }
+}
+
 fn press_up(x : Double, y : Double) -> Unit {
-  let (_, _, moved) = down_at.v
-  if moved {
-    last_click.v = (0.0, 0.0, 0.0)
-    last_click_undo.v = false
-  } else if second_click(x, y) {
-    match sel.untracked() {
-      Some(r) if r.contains(x, y) => {
-        drop_held()
-        if words_open.untracked().is_some() {
-          words_open.set(None)
-        }
-        if last_click_undo.v {
-          let _ = undo()
-          last_click_undo.v = false
-        }
-        copy_out()
-        return
-      }
-      _ => last_click_undo.v = false
+  if hand.untracked() is Marking && draft.untracked() is Some(m) && m.tool == Polyline {
+    let p = clamp_to_sel(x, y)
+    let pts = m.pts.copy()
+    let last = pts[pts.length() - 2]
+    if (p.0 - last.0).abs() + (p.1 - last.1).abs() >= mon_scale.untracked() {
+      pts[pts.length() - 1] = p
+      pts.push(p)
+      draft.set(Some({ ..m, pts, }))
     }
-  } else {
-    last_click_undo.v = false
+    if poly_second_click(x, y) { finish_poly() }
+    hand.set(Free)
+    return
   }
+  let (_, _, moved) = down_at.v
   match hand.untracked() {
     Drawing(_, _) => {
       if !moved {
@@ -1058,7 +1125,10 @@ fn press_up(x : Double, y : Double) -> Unit {
       marks.set(before)
       if moved {
         replace_mark(i, held_to(m, hx, hy, x0, y0, x, y))
+      } else if hx == words_rotate {
+        replace_mark(i, { ..m, lettering: { ..m.lettering, angle: m.lettering.angle + 1.5707963267948966 } })
       } else {
+        if hx == -1 { tap_mark_words(m, x, y) }
         color_now.set(m.color)
         size_now.set(m.size)
       }
@@ -1071,9 +1141,6 @@ fn press_up(x : Double, y : Double) -> Unit {
       if hit {
         done_before.v.push(before)
         undone.v = []
-        if !moved {
-          last_click_undo.v = true
-        }
       }
       hand.set(Free)
       return
@@ -1081,9 +1148,10 @@ fn press_up(x : Double, y : Double) -> Unit {
     Marking =>
       match tool.untracked() {
         Number => {
-          add_mark(new_mark(Number, [(x, y)]))
-          if !moved {
-            last_click_undo.v = true
+          if draft.untracked() is Some(m) {
+            let pts = if moved { [m.pts[0], clamp_to_sel(x, y)] } else { [m.pts[0]] }
+            draft.set(None)
+            add_mark({ ..m, pts, })
           }
         }
         Words => if !words_put_down.v { open_words(x, y) }
@@ -1093,9 +1161,6 @@ fn press_up(x : Double, y : Double) -> Unit {
               draft.set(None)
               if !too_small(m) {
                 add_mark(m)
-                if !moved {
-                  last_click_undo.v = true
-                }
               }
             }
             None => ()
@@ -1131,7 +1196,6 @@ fn step_back(at~ : Option[(Double, Double)] = None) -> Unit {
     signals::end_batch()
   } else {
     overlay_disarm_discard()
-    close_capture()
   }
 }
 
@@ -1168,26 +1232,18 @@ fn hotkey_to_mbui(h : Hotkey) -> Option[(Int, Int)] {
   Some((code, mods))
 }
 
-fn overlay_keys(confirm : Hotkey) -> view::Keymap {
+fn overlay_keys() -> view::Keymap {
   let k = fn(code : Int, action : String, mods : Int) -> view::Binding {
     view::Binding::{ keys: [view::Stroke::{ code, mods }], action, when: view::KeyWhen::Always }
   }
   let ch = fn(c : Char, action : String, mods : Int) { k(ui::key_of_char(c), action, mods) }
   let ctrl = shortcut_mod()
   let shift = ui::mod_shift_key
-  let list : Array[view::Binding] = []
-  match hotkey_to_mbui(confirm) {
-    Some((code, mods)) => list.push(k(code, "copy", mods))
-    None => ()
-  }
-  let rest : Array[view::Binding] = [
+  let bindings : Array[view::Binding] = [
     k(ui::key_escape, "close", 0),
     k(ui::key_code_delete, "delete", 0),
     ch('v', "select", 0),
     k(ui::key_code_backspace, "delete", 0),
-    k(ui::key_code_enter, "copy", 0),
-    ch('c', "copy", ctrl),
-    k(ui::key_code_copy, "copy", ctrl),
     ch('s', "save", ctrl),
     ch('t', "pin", ctrl),
     ch('o', "ocr", ctrl),
@@ -1209,10 +1265,11 @@ fn overlay_keys(confirm : Hotkey) -> view::Keymap {
     k(ui::key_code_up, "up10", shift),
     k(ui::key_code_down, "down10", shift),
   ]
-  for b in rest {
-    list.push(b)
+  if cap_text.get().is_some() {
+    bindings.push(ch('c', "copy", ctrl))
+    bindings.push(k(ui::key_code_copy, "copy", ctrl))
   }
-  view::Keymap::new(list)
+  view::Keymap::new(bindings)
 }
 
 fn overlay_actions(root : view::View) -> Unit {
@@ -1235,26 +1292,10 @@ fn overlay_actions(root : view::View) -> Unit {
       true
     })
   }
-  on("close", fn() {
-    if words_open.untracked().is_some() {
-      overlay_disarm_discard()
-      commit_words()
-    } else if selected.untracked().is_some() {
-      overlay_disarm_discard()
-      selected.set(None)
-    } else if tool.untracked() != Move {
-      overlay_disarm_discard()
-      tool.set(Move)
-    } else if marks.untracked().length() > 0 && overlay_confirm_discard.untracked() != "esc" {
-      overlay_arm_discard("esc")
-    } else {
-      overlay_disarm_discard()
-      close_capture()
-    }
-  })
+  on("close", close_capture)
   on("delete", fn() { let _ = delete_selected() })
   on("select", fn() { tool.set(Move) })
-  on("copy", copy_out)
+  on("copy", fn() { () })
   on("save", save_out)
   on("pin", pin_out)
   on("ocr", fn() { ocr_out() })
@@ -1301,7 +1342,6 @@ fn copy_color() -> Unit {
   let c = pixel_at(x.to_int(), y.to_int())
   if c >= 0 {
     hostapi::clipboard_set(hex6(c))
-    close_capture()
   }
 }
 
@@ -1324,6 +1364,7 @@ fn said_shown() -> Unit {
 }
 
 fn picked_picture() -> Option[pixels::Vector] {
+  if words_open.get().is_some() { return None }
   if tool.get() == Eraser {
     match sel.get() {
       Some(r) => {
@@ -1387,13 +1428,27 @@ fn picked_picture() -> Option[pixels::Vector] {
   let k = mon_scale.get()
   let layers : Array[pixels::VectorPath] = []
   let handles = mark_handles(m)
-  if handles.length() == 0 || m.tool == Mosaic || m.tool == Blur {
+  if m.tool == Words {
+    let f = words_frame(m, k)
+    let path = StringBuilder::new()
+    for slot in [0, 1, 3, 2] {
+      let (x, y) = f.corner(slot)
+      path.write_string((if slot == 0 { "M" } else { "L" }) + "\{num(x)} \{num(y)}")
+    }
+    path.write_string("Z")
+    layers.push(stroke_layer(path.to_string(), accent, k))
+  } else if handles.length() == 0 || m.tool == Mosaic || m.tool == Blur {
     let (x0, y0, x1, y1) = mark_box(m, k)
     let pad = 4.0 * k
     layers.push(stroke_layer(rect_path(x0 - pad, y0 - pad, x1 - x0 + pad * 2.0, y1 - y0 + pad * 2.0), accent, k))
   }
   for h in handles {
-    let (_, _, x, y) = h
+    let (index, _, x, y) = h
+    if (m.tool == Line || m.tool == Arrow) && index < 2 {
+      layers.push(fill_layer(rect_path(x - 4.0 * k, y - 4.0 * k, 8.0 * k, 8.0 * k), accent))
+      layers.push(fill_layer(rect_path(x - 3.0 * k, y - 3.0 * k, 6.0 * k, 6.0 * k), 0xFFFFFFFFL))
+      continue
+    }
     layers.push(fill_layer(circle_path(x, y, 5.0 * k), accent))
     layers.push(fill_layer(circle_path(x, y, 3.5 * k), 0xFFFFFFFFL))
   }

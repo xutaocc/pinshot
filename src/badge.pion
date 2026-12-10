@@ -1,0 +1,144 @@
+import "view"
+import "ui"
+
+fn badge_diameter(m : Mark) -> Double {
+  if m.badge.diameter > 0 { m.badge.diameter.to_double() } else { number_pt(m.size) }
+}
+
+fn badge_wheel(w : view::Wheel) -> Bool {
+  if w.dy == 0.0 || !(hand.untracked() is Free) || words_open.untracked().is_some() || cap_text.untracked().is_some() || draft.untracked().is_some() { return false }
+  let (x, y) = to_px(w.x, w.y)
+  guard sel.untracked() is Some(r) && r.contains(x, y) && mark_at(x, y, true) is Some(i) else { return false }
+  let m = marks.untracked()[i]
+  if m.tool != Number { return false }
+  let d = badge_diameter(m)
+  let next = clampi((d * (if w.dy < 0.0 { 1.1 } else { 1.0 / 1.1 })).round().to_int(), 14, 128)
+  if next != d.to_int() { replace_mark(i, { ..m, badge: { ..m.badge, diameter: next } }) }
+  true
+}
+
+fn toggle_badge_pointer(i : Int, m : Mark, k : Double) -> Unit {
+  let (cx, cy) = m.pts[0]
+  let pts = [(cx, cy)]
+  if m.pts.length() == 1 {
+    let span = (badge_diameter(m) * 0.5 + 34.0) * k
+    let right = clamp_to_sel(cx + span, cy)
+    let left = clamp_to_sel(cx - span, cy)
+    let tip = if m.words != "" && cx - left.0 >= span - 0.01 {
+      left
+    } else if right.0 - cx >= span - 0.01 || right.0 - cx >= cx - left.0 {
+      right
+    } else { left }
+    pts.push(tip)
+  }
+  replace_mark(i, { ..m, pts, })
+}
+
+fn badge_label(m : Mark) -> String {
+  if !m.badge.letters || m.n < 1 { return m.n.to_string() }
+  let mut n = m.n
+  let mut label = ""
+  while n > 0 {
+    n -= 1
+    label = int_to_char(65 + n % 26).to_string() + label
+    n = n / 26
+  }
+  label
+}
+
+fn selected_badge() -> Option[Mark] {
+  guard selected.get() is Some(id) else { return None }
+  for m in marks.get() {
+    if m.id == id && m.tool == Number { return Some(m) }
+  }
+  None
+}
+
+fn badge_caption_box(m : Mark, k : Double) -> (Double, Double, Double, Double) {
+  let (cx, cy) = m.pts[0]
+  let d = badge_diameter(m) * k
+  let left = cx + d * 0.655 + 4.0 * k
+  let size = d * 0.54
+  let lines = m.words.split("\n")
+  let line_h = (badge_diameter(m) * 0.54 * 1.3).round() * k
+  let top = cy - size * 0.65 - (lines.length() - 1).to_double() * line_h
+  let mut width = 0.0
+  for line in lines { width = dmax(width, ui::measure_text_width(line, size / k, weight=650) * k) }
+  (left, top, left + width + 2.0 * words_pad_x * k, cy + d * 0.60 + k)
+}
+
+fn badge_caption_hit(m : Mark, x : Double, y : Double, k : Double) -> Bool {
+  if m.tool != Number || m.words == "" { return false }
+  let (left, top, right, bottom) = badge_caption_box(m, k)
+  return x >= left && x <= right && y >= top && y <= bottom
+}
+
+fn badge_caption(parent : view::View, m : Mark, k : Double) -> Unit {
+  if m.words == "" { return }
+  let (left, top, _, _) = badge_caption_box(m, k)
+  let size = badge_diameter(m) * 0.54
+  let _ = parent.box(fn(b) {
+    let _ = b.over_at(view::Live::Is((Some(left / k), Some(top / k), None, None)))
+    let _ = b.box(fn(t) {
+      let _ = t.ground(view::Live::Is(0xFFFFFFFFL)).radius(view::Live::Is(3.0)).padding(view::Live::Is((words_pad_x, 0.0, words_pad_x, 0.0)))
+      let _ = t.box(fn(label) {
+        let _ = label.words_breaks(view::Live::Is(true)).words(view::Live::Is(m.words), look=view::WordsLook::{ ..view::words_plain, size, weight: 650, line: (size * 1.3).round(), wrap: false }).ink(view::Live::Is(m.color))
+      })
+    })
+    let _ = b.box(fn(gap) { let _ = gap.height(view::Live::Is(Some(badge_diameter(m) * 0.60 - size * 0.65 - 1.0))) })
+    let _ = b.box(fn(rule) { let _ = rule.height(view::Live::Is(Some(2.0))).ground(view::Live::Is(m.color)) })
+  })
+}
+
+fn badge_control_position(m : Mark, slot : Int, k : Double) -> (Double, Double) {
+  let (cx, cy) = m.pts[0]
+  let spread = dmax(18.0, badge_diameter(m) * 0.5 + 7.0)
+  let left = clamp(cx / k - spread, 9.0, dmax(9.0, mon.v.w.to_double() / k - 9.0 - 2.0 * spread))
+  let top = clamp(cy / k - spread, 9.0, dmax(9.0, mon.v.h.to_double() / k - 9.0 - 2.0 * spread))
+  let col = if slot == 2 || slot == 4 { 2.0 } else { 0.0 }
+  let row = if slot >= 3 { 2.0 } else if slot == 1 { 1.0 } else { 0.0 }
+  (left + col * spread, top + row * spread)
+}
+
+fn badge_controls(layer : view::View) -> Unit {
+  layer.pick(fn() {
+    if !(hand.get() is Free) || words_open.get().is_some() { return None }
+    selected_badge()
+  }, fn(b, picked) {
+    guard picked is Some(m) else { return }
+    let _ = b.over(view::Live::Is(true))
+    let k = mon_scale.untracked()
+    for slot in 0..<5 {
+      let (x, y) = badge_control_position(m, slot, k)
+      let label = ["编号加一", "编号减一", "删除序号", if m.pts.length() > 1 { "移除指针" } else { "添加指针" }, "编辑序号说明"][slot]
+      let _ = b.box(fn(btn) {
+        let _ = btn.over_at(view::Live::Is((Some(x - 8.0), Some(y - 8.0), None, None)))
+        .width(view::Live::Is(Some(16.0))).height(view::Live::Is(Some(16.0)))
+        .ground(view::Live::Is(if slot == 2 { 0xCB3C35FFL } else { 0x256BCCFFL }))
+        .takes(fn(w, h, _) { [(0.0, 0.0, w, h)] })
+        .edge(view::Live::Is((1.0, 0xFFFFFFFFL))).radius(view::Live::Is(3.0))
+        .lines_up(view::Live::Is(Some(view::Along::Middle))).lies_along(view::Live::Is(view::Lies::Middle))
+        .presses(view::Live::Is(true))
+        let _ = btn.box(fn(t) {
+          let _ = t.words(view::Live::Is(["+", "−", "×", "↗", "A"][slot]), look=view::WordsLook::{ ..view::words_plain, size: 12.0, weight: 700, line: 14.0 }).ink(view::Live::Is(0xFFFFFFFFL))
+        })
+        let _ = btn.cursor(view::Live::Is(Some(view::Cursor::Hand)))
+        .says(view::Live::By(fn() { Some(view::said(view::Role::Button, label=tr(label))) }))
+        .on_press(fn() {
+          guard mark_index(m.id) is Some(i) else { return }
+          if slot == 2 {
+            let _ = delete_selected()
+          } else if slot == 3 {
+            toggle_badge_pointer(i, m, k)
+          } else if slot == 4 {
+            edit_mark_words(m)
+          } else {
+            let n = if slot == 0 { m.n + 1 } else { clampi(m.n - 1, 1, m.n) }
+            if n != m.n { replace_mark(i, { ..m, n, }) }
+          }
+        })
+        tip_follows(btn, fn() { label }, view::Bottom)
+      })
+    }
+  }, at_once=true)
+}

@@ -649,3 +649,5 @@ fn assert_true(b : Bool) -> Unit {
 fn assert_false(b : Bool) -> Unit {
   debug_assert(!b, "assert_false failed")
 }
+
+extern "C" fn ps_move_cursor() -> Unit = "ps_move_cursor"

@@ -6,6 +6,12 @@ import "ui"
 
 pub fn main(_world : World) -> Int {
   host::install()
+  let h = hostapi::host()
+  let native_cursor = h.set_cursor
+  h.set_cursor = fn(kind) {
+    native_cursor(kind)
+    if kind == 5 && capturing.untracked() { ps_move_cursor() }
+  }
   if handle_install_cli() {
     return 0
   }
