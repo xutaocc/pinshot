@@ -142,6 +142,18 @@ fn told(json : String, bytes : Option[Bytes]) -> Unit {
         wh=n("wh").to_int(),
       )
     }
+    "select-display" | "hover-display" => {
+      let hover = what == "hover-display"
+      let n = fn(k : String) { jnum(o, k, 0.0) }
+      if capturing.untracked() && sel.untracked().is_none() && hand.untracked() is Free &&
+        ps_use_display(n("session").to_int(), n("index").to_int(), if hover { 1 } else { 0 }) == 1 {
+        select_capture_display(
+          Rect::{ x: n("x").to_int(), y: n("y").to_int(), w: n("w").to_int(), h: n("h").to_int() },
+          Rect::{ x: n("wx").to_int(), y: n("wy").to_int(), w: n("ww").to_int(), h: n("wh").to_int() },
+          n("scale"), (n("sx"), n("sy")), (n("ex"), n("ey")), n("drag") == 1.0, hover,
+        )
+      }
+    }
     "capture" =>
       if capturing.untracked() {
         capture_taken()

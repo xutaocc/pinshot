@@ -340,6 +340,13 @@ fn overlay_window(root : view::View) -> Unit {
   root.tree.hand_over_presses(false)
   let _ = root.ground(view::Live::Is(0x000000FFL)).keymap(view::Live::By(fn() { overlay_keys() }))
   overlay_actions(root)
+  root.reacts(fn() {
+    capturing.get() && overlay_seen.get() && sel.get().is_none() && hand.get() is Free
+  }, fn(on) {
+    if hostapi::platform() == 0 {
+      ps_capture_masks(if on && !warming.v && ui::env("PINSHOT_TEST_CLOAKED") == "" { 1 } else { 0 })
+    }
+  })
   root.reacts(fn() { ui::window_focused_of(0) }, at_start=false, fn(focused) {
     if !focused {
       commit_words()
@@ -352,9 +359,16 @@ fn overlay_window(root : view::View) -> Unit {
   // held_shown_now() only after Present + GPU finish + DwmFlush so a cold first frame can never flash black)
   root.reacts(fn() {
     let key = frozen_key.get()
-    key != "" && root.image_ready(key, dmax(mon.v.w.to_double(), mon.v.h.to_double()))
-  }, fn(ready) {
-    if ready && capturing.untracked() && !overlay_seen.untracked() {
+    if key != "" && root.image_ready(key, dmax(mon.v.w.to_double(), mon.v.h.to_double())) { key } else { "" }
+  }, fn(key) {
+    if key == "" || !capturing.untracked() { return }
+    if hostapi::platform() == 0 {
+      ui::after_drawn_frame(fn() {
+        if capturing.untracked() && frozen_key.untracked() == key { ps_display_presented() }
+      })
+      hostapi::request_frame()
+    }
+    if !overlay_seen.untracked() {
       if hostapi::platform() != 0 {
         if warming.v {
           overlay_seen.set(true)

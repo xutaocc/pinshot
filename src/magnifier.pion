@@ -10,6 +10,8 @@ let mag_cell : Double = 8.0
 let mag_round_px : Double = 6.0
 
 fn mag_shown() -> Bool {
+  // Switching screens can leave the local pointer coordinates and display scale unchanged.
+  ignore(frozen_key.get())
   if !capturing.get() || !overlay_seen.get() {
     return false
   }

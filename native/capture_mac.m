@@ -75,7 +75,33 @@ NSRect ps_screen_points(NSScreen *s, NSRect p) {
 
 NSScreen *ps_capture_screen(void) { return capturedScreen; }
 
+@interface PSCaptureDisplay : NSObject
+@property(strong) NSScreen *screen;
+@property(strong) NSImage *picture;
+@property(copy) NSString *windows;
+@property(strong) NSPanel *panel;
+@end
+@implementation PSCaptureDisplay
+@end
+
+static NSArray<PSCaptureDisplay *> *displayShots;
+static int sessionID;
+static BOOL masksVisible;
+static NSPanel *handoffPanel;
+static void showMasks(BOOL show);
+
+void ps_display_presented(void) {
+  [handoffPanel orderOut:nil];
+  handoffPanel.ignoresMouseEvents = NO;
+  handoffPanel.level = NSScreenSaverWindowLevel;
+  handoffPanel = nil;
+}
+
 void ps_capture_release(void) {
+  ps_display_presented();
+  showMasks(NO);
+  displayShots = nil;
+  sessionID++;
   capturedScreen = nil;
   capturePixels = nil;
   capBits = NULL;
@@ -158,6 +184,145 @@ static BOOL keepImage(CGImageRef image) {
   return YES;
 }
 
+static void selectGeometry(NSScreen *s) {
+  capturedScreen = s;
+  bounds = ps_screen_pixels(s, s.frame);
+  scale = s.backingScaleFactor;
+  NSRect vf = s.visibleFrame;
+  workBounds = NSMakeRect((NSMinX(vf) - NSMinX(s.frame)) * scale,
+                          (NSMaxY(s.frame) - NSMaxY(vf)) * scale,
+                          NSWidth(vf) * scale, NSHeight(vf) * scale);
+}
+
+// Standby screens accept the first click without stealing keyboard focus from the editor.
+@interface PSSelectionMask : NSView
+@property(weak) PSCaptureDisplay *shot;
+@property NSPoint start;
+@property NSPoint end;
+@property BOOL dragging;
+@property BOOL moved;
+@property BOOL hoverSent;
+@property BOOL selectionSent;
+@property(strong) NSTrackingArea *tracking;
+- (void)sendDisplay:(BOOL)hover;
+@end
+@implementation PSSelectionMask
+- (BOOL)isFlipped { return YES; }
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (NSPoint)point:(NSEvent *)event {
+  NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+  return NSMakePoint(MAX(0, MIN(NSWidth(self.bounds), p.x)), MAX(0, MIN(NSHeight(self.bounds), p.y)));
+}
+- (NSRect)selection {
+  return NSMakeRect(MIN(_start.x,_end.x), MIN(_start.y,_end.y), fabs(_start.x-_end.x), fabs(_start.y-_end.y));
+}
+- (void)drawRect:(NSRect)dirty {
+  [_shot.picture drawInRect:self.bounds fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:1 respectFlipped:YES hints:nil];
+  NSBezierPath *mask = [NSBezierPath bezierPathWithRect:self.bounds];
+  if (_moved) {
+    [mask appendBezierPathWithRect:self.selection];
+    mask.windingRule = NSWindingRuleEvenOdd;
+  }
+  [[NSColor colorWithWhite:0 alpha:114.0 / 255.0] setFill];
+  [mask fill];
+  if (_moved) { [NSColor.systemBlueColor setStroke]; [NSBezierPath strokeRect:self.selection]; }
+}
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  if (_tracking) [self removeTrackingArea:_tracking];
+  _tracking = [[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingInVisibleRect |
+      NSTrackingActiveAlways | NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved owner:self userInfo:nil];
+  [self addTrackingArea:_tracking];
+}
+- (void)mouseMoved:(NSEvent *)event {
+  if (_hoverSent || _selectionSent || _dragging || NSEvent.pressedMouseButtons || !masksVisible ||
+      self.window.ignoresMouseEvents || _shot.screen == capturedScreen) return;
+  _start = _end = [self point:event];
+  _hoverSent = YES;
+  [self sendDisplay:YES];
+}
+- (void)mouseEntered:(NSEvent *)event { [self mouseMoved:event]; }
+- (void)mouseExited:(NSEvent *)event { _hoverSent = NO; }
+- (void)resetCursorRects { [self addCursorRect:self.bounds cursor:NSCursor.crosshairCursor]; }
+- (void)mouseDown:(NSEvent *)e { _start = _end = [self point:e]; _dragging = YES; _moved = NO; }
+- (void)mouseDragged:(NSEvent *)e {
+  if (!_dragging) return;
+  _end = [self point:e];
+  _moved |= fabs(_end.x-_start.x) >= 3 || fabs(_end.y-_start.y) >= 3;
+  self.needsDisplay = YES;
+}
+- (void)mouseUp:(NSEvent *)e {
+  if (!_dragging) return;
+  [self mouseDragged:e];
+  _dragging = NO;
+  self.needsDisplay = YES;
+  _selectionSent = YES;
+  [self sendDisplay:NO];
+}
+- (void)sendDisplay:(BOOL)hover {
+  NSUInteger index = [displayShots indexOfObjectIdenticalTo:_shot];
+  if (index == NSNotFound) return;
+  NSScreen *s = _shot.screen;
+  CGFloat k = s.backingScaleFactor;
+  NSRect r = ps_screen_pixels(s, s.frame), work = ps_screen_pixels(s, s.visibleFrame);
+  ps_post(@{@"do":hover ? @"hover-display" : @"select-display", @"session":@(sessionID), @"index":@(index),
+    @"x":@(r.origin.x), @"y":@(r.origin.y), @"w":@(r.size.width), @"h":@(r.size.height),
+    @"wx":@(work.origin.x-r.origin.x), @"wy":@(work.origin.y-r.origin.y), @"ww":@(work.size.width), @"wh":@(work.size.height),
+    @"scale":@(k), @"sx":@(_start.x*k), @"sy":@(_start.y*k), @"ex":@(_end.x*k), @"ey":@(_end.y*k), @"drag":@(_moved ? 1 : 0)});
+}
+@end
+
+int ps_use_display(int session, int index, int hover) {
+  if (!captureOpen || !masksVisible || session != sessionID || index < 0 || (NSUInteger)index >= displayShots.count) return 0;
+  PSCaptureDisplay *shot = displayShots[index];
+  PSSelectionMask *mask = (PSSelectionMask *)shot.panel.contentView;
+  mask.hoverSent = NO;
+  if (shot.screen == capturedScreen || (hover && (mask.dragging || mask.selectionSent || NSEvent.pressedMouseButtons ||
+      !NSPointInRect(NSEvent.mouseLocation, shot.screen.frame)))) return 0;
+  if (![NSScreen.screens containsObject:shot.screen] ||
+      !keepImage([shot.picture CGImageForProposedRect:NULL context:nil hints:nil])) return 0;
+  // Keep the last selection frame above the editor while it moves and uploads the new display.
+  ps_display_presented();
+  handoffPanel = shot.panel;
+  handoffPanel.level = NSScreenSaverWindowLevel + 1;
+  handoffPanel.ignoresMouseEvents = YES;
+  showMasks(NO);
+  selectGeometry(shot.screen);
+  windows = shot.windows;
+  return 1;
+}
+
+static void showMasks(BOOL show) {
+  masksVisible = show;
+  for (PSCaptureDisplay *shot in displayShots) {
+    if (handoffPanel && shot.panel == handoffPanel) continue;
+    if (!show || shot.screen == capturedScreen || !shot.picture || ![NSScreen.screens containsObject:shot.screen]) {
+      [shot.panel orderOut:nil];
+      continue;
+    }
+    if (!shot.panel) {
+      NSPanel *panel = [[NSPanel alloc] initWithContentRect:shot.screen.frame
+          styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
+      panel.level = NSScreenSaverWindowLevel;
+      panel.hidesOnDeactivate = NO;
+      panel.acceptsMouseMovedEvents = YES;
+      panel.hasShadow = NO;
+      panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
+      PSSelectionMask *mask = [[PSSelectionMask alloc] initWithFrame:NSMakeRect(0, 0, NSWidth(shot.screen.frame), NSHeight(shot.screen.frame))];
+      mask.shot = shot;
+      panel.contentView = mask;
+      shot.panel = panel;
+    }
+    PSSelectionMask *mask = (PSSelectionMask *)shot.panel.contentView;
+    mask.hoverSent = mask.selectionSent = mask.dragging = mask.moved = NO;
+    mask.needsDisplay = YES;
+    [shot.panel setFrame:shot.screen.frame display:YES];
+    [shot.panel orderFrontRegardless];
+  }
+}
+
+void ps_capture_masks(int show) { showMasks(show != 0); }
+
 static void permissionHelp(void) {
   BOOL zh = [NSLocale.preferredLanguages.firstObject hasPrefix:@"zh"];
   NSAlert *alert = [NSAlert new];
@@ -192,15 +357,14 @@ static void capture(BOOL interactive, void (^done)(BOOL)) {
   ps_capture_release();
   double start = ps_now_ms();
   NSScreen *s = ps_mouse_screen();
-  capturedScreen = s;
-  CGDirectDisplayID displayID = ps_display_id(s);
-  bounds = ps_screen_pixels(s, s.frame);
-  scale = s.backingScaleFactor;
-  NSRect vf = s.visibleFrame;
-  workBounds = NSMakeRect((NSMinX(vf) - NSMinX(s.frame)) * scale,
-                          (NSMaxY(s.frame) - NSMaxY(vf)) * scale,
-                          NSWidth(vf) * scale, NSHeight(vf) * scale);
-  NSString *snapWindows = windowList(displayID, scale);
+  selectGeometry(s);
+  NSMutableArray<PSCaptureDisplay *> *shots = [NSMutableArray array];
+  for (NSScreen *screen in (interactive ? NSScreen.screens : @[s])) {
+    PSCaptureDisplay *shot = [PSCaptureDisplay new];
+    shot.screen = screen;
+    shot.windows = windowList(ps_display_id(screen), screen.backingScaleFactor);
+    [shots addObject:shot];
+  }
   void (^finish)(CGImageRef, NSString *, NSError *) = ^(CGImageRef image, NSString *list, NSError *error) {
     if (image)
       CGImageRetain(image);
@@ -238,12 +402,18 @@ static void capture(BOOL interactive, void (^done)(BOOL)) {
     });
   };
   void (^available)(SCShareableContent *, NSError *) = ^(SCShareableContent *content, NSError *error) {
-    for (SCDisplay *display in content.displays) {
-      if (display.displayID != displayID) continue;
+    dispatch_group_t group = dispatch_group_create();
+    for (PSCaptureDisplay *shot in shots) {
+      NSScreen *screen = shot.screen;
+      SCDisplay *display = nil;
+      for (SCDisplay *candidate in content.displays) {
+        if (candidate.displayID == ps_display_id(screen)) { display = candidate; break; }
+      }
+      if (!display) continue;
       SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display excludingWindows:@[]];
       SCStreamConfiguration *cfg = [SCStreamConfiguration new];
-      cfg.width = (size_t)NSWidth(bounds);
-      cfg.height = (size_t)NSHeight(bounds);
+      cfg.width = (size_t)NSWidth(screen.frame) * screen.backingScaleFactor;
+      cfg.height = (size_t)NSHeight(screen.frame) * screen.backingScaleFactor;
       cfg.scalesToFit = NO;
       cfg.pixelFormat = kCVPixelFormatType_32BGRA;
       cfg.colorSpaceName = kCGColorSpaceSRGB;
@@ -258,11 +428,24 @@ static void capture(BOOL interactive, void (^done)(BOOL)) {
         cfg.captureDynamicRange = SCCaptureDynamicRangeSDR;
       }
 #endif
+      dispatch_group_enter(group);
       [SCScreenshotManager captureImageWithFilter:filter configuration:cfg
-          completionHandler:^(CGImageRef image, NSError *err) { finish(image, snapWindows, err); }];
-      return;
+          completionHandler:^(CGImageRef image, NSError *err) {
+            if (image) shot.picture = [[NSImage alloc] initWithCGImage:image size:screen.frame.size];
+            else NSLog(@"PinShot display capture: %@", err);
+            dispatch_group_leave(group);
+          }];
     }
-    finish(NULL, nil, error);
+    dispatch_group_notify(group, dispatch_get_main_queue(), ^{
+      if (interactive && shots.count > 1) displayShots = shots;
+      for (PSCaptureDisplay *shot in shots) {
+        if (ps_display_id(shot.screen) == ps_display_id(s)) {
+          finish([shot.picture CGImageForProposedRect:NULL context:nil hints:nil], shot.windows, error);
+          return;
+        }
+      }
+      finish(NULL, nil, error);
+    });
   };
   [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES completionHandler:available];
 }

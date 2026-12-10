@@ -148,6 +148,34 @@ fn prepare_capture(
   ps_place(0, x, y, w, h, 1, if warming.v { 0 } else { 1 })
 }
 
+// The selection mask supplies local capture pixels, including on displays left of or above the primary.
+fn select_capture_display(screen : Rect, work : Rect, scale : Double, start : (Double, Double),
+  end : (Double, Double), dragged : Bool, hover : Bool) -> Unit {
+  let old = frozen_key.untracked()
+  mon.v = screen
+  mon_work.v = work
+  mon_scale.set(scale)
+  mean_cache_clear()
+  capture_taken()
+  if capturing.untracked() {
+    ps_place(0, screen.x, screen.y, screen.w, screen.h, 1, 1)
+    pointer_px.set(end)
+    if hover {
+      let pointer = numbers_of(text_of(ps_pointer()))
+      if pointer.length() == 2 { pointer_px.set((pointer[0] - screen.x.to_double(), pointer[1] - screen.y.to_double())) }
+      ps_capture_masks(1)
+    } else {
+      press_down(start.0, start.1)
+      if dragged {
+        down_at.v = (start.0, start.1, true)
+        press_moved(end.0, end.1)
+      }
+      press_up(end.0, end.1)
+    }
+  }
+  if old != "" { ui::forget_image(old) }
+}
+
 fn capture_taken() -> Unit {
   let said = text_of(ps_capture_info())
   let info = numbers_of(said)

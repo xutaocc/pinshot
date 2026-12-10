@@ -1321,6 +1321,9 @@ static LRESULT CALLBACK tray_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
   return DefWindowProcW(h, msg, wp, lp);
 }
 
+void ps_display_presented(void) {}
+void ps_capture_masks(int show) {}
+int ps_use_display(int session, int index, int hover) { return 0; }
 void ps_capture_open(int32_t on) {
   capture_open = on;
   if (on && tray_hwnd) {
