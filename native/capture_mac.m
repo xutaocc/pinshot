@@ -79,8 +79,7 @@ NSScreen *ps_capture_screen(void) { return capturedScreen; }
 @property(strong) NSScreen *screen;
 @property(strong) NSImage *picture;
 @property(strong) NSData *samplePixels;
-@property int sampleWidth;
-@property int sampleHeight;
+@property CGRect sampleRect;
 @property(copy) NSString *windows;
 @property(strong) NSPanel *panel;
 @end
@@ -159,7 +158,7 @@ static NSString *windowList(CGDirectDisplayID displayID, CGFloat k) {
   return list;
 }
 
-static NSData *imagePixels(CGImageRef image) {
+static NSData *imagePixels(CGImageRef image, BOOL bmpHeader) {
   if (!image)
     return nil;
   int w = (int)CGImageGetWidth(image);
@@ -167,25 +166,30 @@ static NSData *imagePixels(CGImageRef image) {
   if (w <= 0 || h <= 0)
     return nil;
   int stride = w * 4;
-  uint8_t *buf = (uint8_t *)malloc((size_t)stride * h);
-  if (!buf)
+  size_t length = (size_t)stride * h;
+  if (length > INT32_MAX - 64) return nil;
+  // Leave aligned pixel storage and room immediately before it for a BMP file header.
+  uint8_t *allocation = malloc(length + (bmpHeader ? 64 : 0));
+  if (!allocation)
     return nil;
+  uint8_t *buf = allocation + (bmpHeader ? 64 : 0);
+  if (bmpHeader) ps_bmp_header(buf - 54, w, h);
   CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
   CGContextRef ctx = CGBitmapContextCreate(buf, (size_t)w, (size_t)h, 8, (size_t)stride, space,
                                            (CGBitmapInfo)kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
   CGColorSpaceRelease(space);
   if (!ctx) {
-    free(buf);
+    free(allocation);
     return nil;
   }
   CGContextSetBlendMode(ctx, kCGBlendModeCopy);
   CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), image);
   CGContextRelease(ctx);
-  return [NSData dataWithBytesNoCopy:buf length:(size_t)stride * h freeWhenDone:YES];
+  return [[NSData alloc] initWithBytesNoCopy:buf length:length deallocator:^(void *bytes, NSUInteger count) { free(allocation); }];
 }
 
 static BOOL keepImage(CGImageRef image) {
-  NSData *pixels = imagePixels(image);
+  NSData *pixels = imagePixels(image, YES);
   if (!pixels) return NO;
   capturePixels = pixels;
   capBits = capturePixels.bytes;
@@ -295,37 +299,49 @@ int ps_use_display(int session, int index) {
 // Sample the same immutable sRGB capture used for export, before the dimming mask is drawn.
 typedef struct {
   const uint8_t *bits;
-  int width, height, x, y;
+  int width, height, x, y, originX, originY;
 } PSPixelSample;
 
 static PSPixelSample sampleAt(NSScreen *screen, NSPoint point) {
   PSPixelSample sample = {0};
   if (!screen || !NSPointInRect(point, screen.frame)) return sample;
+  NSRect r = screen.frame;
   if (ps_display_id(screen) == ps_display_id(capturedScreen)) {
     sample = (PSPixelSample){capBits, width, height};
+    sample.x = MIN(width - 1, (int)((point.x - NSMinX(r)) * width / NSWidth(r)));
+    sample.y = MIN(height - 1, (int)((NSMaxY(r) - point.y) * height / NSHeight(r)));
   } else {
     for (PSCaptureDisplay *shot in displayShots) {
       if (ps_display_id(shot.screen) != ps_display_id(screen) || !shot.picture) continue;
-      if (!shot.samplePixels) {
-        CGImageRef image = [shot.picture CGImageForProposedRect:NULL context:nil hints:nil];
-        shot.samplePixels = imagePixels(image);
-        if (!shot.samplePixels) break;
-        shot.sampleWidth = (int)CGImageGetWidth(image);
-        shot.sampleHeight = (int)CGImageGetHeight(image);
+      CGImageRef image = [shot.picture CGImageForProposedRect:NULL context:nil hints:nil];
+      if (!image) break;
+      int w = (int)CGImageGetWidth(image), h = (int)CGImageGetHeight(image);
+      int x = MIN(w - 1, (int)((point.x - NSMinX(r)) * w / NSWidth(r)));
+      int y = MIN(h - 1, (int)((NSMaxY(r) - point.y) * h / NSHeight(r)));
+      CGRect full = CGRectMake(0, 0, w, h);
+      CGRect grid = CGRectIntersection(full, CGRectMake(x - 9, y - 6, 19, 13));
+      if (!shot.samplePixels || !CGRectContainsRect(shot.sampleRect, grid)) {
+        CGRect tile = CGRectIntersection(full, CGRectMake(x - 64, y - 64, 128, 128));
+        CGImageRef crop = CGImageCreateWithImageInRect(image, tile);
+        if (!crop) break;
+        NSData *pixels = imagePixels(crop, NO);
+        CGImageRelease(crop);
+        if (!pixels) break;
+        shot.samplePixels = pixels;
+        shot.sampleRect = tile;
       }
-      sample = (PSPixelSample){shot.samplePixels.bytes, shot.sampleWidth, shot.sampleHeight};
+      CGRect tile = shot.sampleRect;
+      sample = (PSPixelSample){shot.samplePixels.bytes, (int)tile.size.width, (int)tile.size.height,
+                               x, y, (int)tile.origin.x, (int)tile.origin.y};
       break;
     }
-  }
-  if (sample.bits) {
-    NSRect r = screen.frame;
-    sample.x = MIN(sample.width - 1, (int)((point.x - NSMinX(r)) * sample.width / NSWidth(r)));
-    sample.y = MIN(sample.height - 1, (int)((NSMaxY(r) - point.y) * sample.height / NSHeight(r)));
   }
   return sample;
 }
 
 static int sampleRGB(PSPixelSample s, int x, int y) {
+  x -= s.originX;
+  y -= s.originY;
   if (!s.bits || x < 0 || y < 0 || x >= s.width || y >= s.height) return -1;
   const uint8_t *p = s.bits + ((size_t)y * s.width + x) * 4;
   return (p[2] << 16) | (p[1] << 8) | p[0];
@@ -423,19 +439,24 @@ static void showMasks(BOOL show) {
     [shot.panel setFrame:shot.screen.frame display:YES];
     [shot.panel orderFrontRegardless];
   }
-  // AppKit can restore the key window's arrow after an entry event, even if the pointer
-  // is now stationary on a non-key panel. Keep the correction local to visible standby masks.
+  // Set the cursor without waiting for mouse movement. AppKit can reset it as
+  // the capture windows become active, so maintain it while awaiting selection.
   if (show) {
+    [NSCursor.crosshairCursor set];
     updatePicker();
     if (!pickerTimer) {
       pickerTimer = [NSTimer timerWithTimeInterval:1.0 / 30.0 repeats:YES block:^(NSTimer *timer) {
         updatePicker();
         NSPoint p = NSEvent.mouseLocation;
-        for (PSCaptureDisplay *shot in displayShots) {
-          NSPanel *panel = shot.panel;
-          if (panel.visible && !panel.ignoresMouseEvents && NSPointInRect(p, panel.frame)) {
-            [NSCursor.crosshairCursor set];
-            break;
+        if (capturedScreen && NSPointInRect(p, capturedScreen.frame)) {
+          [NSCursor.crosshairCursor set];
+        } else {
+          for (PSCaptureDisplay *shot in displayShots) {
+            NSPanel *panel = shot.panel;
+            if (panel.visible && !panel.ignoresMouseEvents && NSPointInRect(p, panel.frame)) {
+              [NSCursor.crosshairCursor set];
+              break;
+            }
           }
         }
       }];
@@ -601,8 +622,8 @@ moonbit_bytes_t ps_capture_take(void) {
     return moonbit_make_bytes(0, 0);
   return ps_raw_bmp(capBits, width, height, pitch);
 }
-int32_t ps_capture_bmp_len(void) { return 0; }
-const void *ps_capture_bmp_ptr(void) { return NULL; }
+int32_t ps_capture_bmp_len(void) { return capBits ? (int32_t)(54 + capturePixels.length) : 0; }
+const void *ps_capture_bmp_ptr(void) { return capBits ? capBits - 54 : NULL; }
 // The provider retains the immutable capture even after the overlay opens another screenshot.
 CGImageRef ps_capture_crop_image(int x, int y, int w, int h) {
   if (!capturePixels || x < 0 || y < 0 || w <= 0 || h <= 0 || x > width - w || y > height - h) return NULL;

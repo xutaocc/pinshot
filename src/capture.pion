@@ -241,7 +241,11 @@ fn close_capture() -> Unit {
   if key != "" {
     ui::forget_image(key)
   }
-  trim_soon()
+  if hostapi::platform() == 0 {
+    ui::after_frame(fn() { if !capturing.untracked() { ui::runtime_trim() } })
+  } else {
+    trim_soon()
+  }
 }
 
 fn trim_soon() -> Unit {
