@@ -2509,11 +2509,40 @@ typedef struct {
 } BmpFileHead;
 #pragma pack(pop)
 
+extern int mb_clipboard_image_prepare(const void *, size_t, HGLOBAL *, HGLOBAL *);
+
+int ps_copy_jpeg(const uint8_t *bytes, int64_t length) {
+  UINT format = RegisterClipboardFormatW(L"JFIF");
+  HGLOBAL jpeg = GlobalAlloc(GMEM_MOVEABLE, (SIZE_T)length);
+  void *dst = jpeg ? GlobalLock(jpeg) : NULL;
+  if (!dst || !format) {
+    if (dst) GlobalUnlock(jpeg);
+    if (jpeg) GlobalFree(jpeg);
+    return 0;
+  }
+  memcpy(dst, bytes, (size_t)length);
+  GlobalUnlock(jpeg);
+  HGLOBAL dib = NULL;
+  mb_clipboard_image_prepare(bytes, (size_t)length, NULL, &dib);
+  int ok = 0;
+  if (OpenClipboard(tray_hwnd)) {
+    if (EmptyClipboard() && SetClipboardData(format, jpeg)) {
+      ok = 1;
+      if (dib && SetClipboardData(CF_DIB, dib)) dib = NULL;
+    }
+    CloseClipboard();
+  }
+  if (!ok) GlobalFree(jpeg);
+  if (dib) GlobalFree(dib);
+  return ok;
+}
+
 moonbit_bytes_t ps_clipboard_image(void) {
   moonbit_bytes_t out = moonbit_make_bytes(0, 0);
   if (!OpenClipboard(tray_hwnd)) return out;
   UINT png = RegisterClipboardFormatW(L"PNG");
   HANDLE h = GetClipboardData(png);
+  if (!h) h = GetClipboardData(RegisterClipboardFormatW(L"JFIF"));
   if (h) {
     void *p = GlobalLock(h);
     if (p) {

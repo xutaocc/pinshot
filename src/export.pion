@@ -138,25 +138,22 @@ fn file_name() -> String {
   "PinShot_" + text_of(ps_stamp()) + ext
 }
 
+fn jpeg_picture(pic : Bytes, format : Int) -> Bytes {
+  let quality = if format == 2 { 80 } else { 92 }
+  let native = ps_picture_jpeg(pic, quality)
+  if native.length() > 0 { return native }
+  guard picture_rgba(pic) is Some((w, h, px)) else { return bytes_from_arr([]) }
+  let jpeg = pixels::jpeg(w, h, pixels::bytes_to_fixed(px), quality=quality)
+  trim_soon()
+  jpeg
+}
+
 fn write_picture_file(path : String, png : Bytes) -> Unit {
   let lower = str_to_ascii_lower(path)
-  if str_has_suffix(lower, ".jpg") || str_has_suffix(lower, ".jpeg") {
-    let q = if settings.untracked().save_format == 2 { 80 } else { 92 }
-    let native = ps_picture_jpeg(png, q)
-    if native.length() > 0 {
-      let _ = ps_write_file(cstr(path), native)
-      return
-    }
-    match picture_rgba(png) {
-      Some((w, h, px)) => {
-        let _ = ps_write_file(cstr(path), pixels::jpeg(w, h, pixels::bytes_to_fixed(px), quality=q))
-        trim_soon()
-        return
-      }
-      None => ()
-    }
-  }
-  let _ = ps_write_file(cstr(path), png)
+  let data = if str_has_suffix(lower, ".jpg") || str_has_suffix(lower, ".jpeg") {
+    jpeg_picture(png, settings.untracked().save_format)
+  } else { png }
+  if data.length() > 0 { let _ = ps_write_file(cstr(path), data) }
 }
 
 fn save_out() -> Unit {

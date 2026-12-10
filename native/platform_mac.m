@@ -792,14 +792,23 @@ int ps_set_autostart(int on) {
     [SMAppService openSystemSettingsLoginItems];
   return changed && (ps_autostart() == on);
 }
+int ps_copy_jpeg(const uint8_t *bytes, int64_t length) {
+  NSData *data = [NSData dataWithBytes:bytes length:(NSUInteger)length];
+  NSPasteboardItem *item = [NSPasteboardItem new];
+  if (![item setData:data forType:@"public.jpeg"]) return 0;
+  NSPasteboard *board = NSPasteboard.generalPasteboard;
+  [board clearContents];
+  return [board writeObjects:@[item]];
+}
+
 moonbit_bytes_t ps_clipboard_image(void) {
   NSPasteboard *board = NSPasteboard.generalPasteboard;
   NSData *png = [board dataForType:NSPasteboardTypePNG];
   if (!png) {
-    NSData *tiff = [board dataForType:NSPasteboardTypeTIFF];
-    if (!tiff)
+    NSData *image = [board dataForType:@"public.jpeg"] ?: [board dataForType:NSPasteboardTypeTIFF];
+    if (!image)
       return ps_data(nil);
-    NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:tiff];
+    NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:image];
     png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
   }
   return ps_data(png);

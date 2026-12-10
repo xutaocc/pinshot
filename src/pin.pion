@@ -730,11 +730,16 @@ fn set_alpha(p : Pin, a : Int) -> Unit {
 }
 
 fn copy_picture(png : Bytes) -> Unit {
+  let format = settings.untracked().save_format
+  let data = if format == 0 { png } else { jpeg_picture(png, format) }
   let test_to = ui::env("PINSHOT_TEST_COPY")
+  if data.length() == 0 { toast(tr("复制图片失败")); return }
   if test_to != "" {
-    let _ = ps_write_file(cstr(test_to), png)
+    let _ = ps_write_file(cstr(test_to), data)
+  } else if format != 0 {
+    if c_ps_copy_jpeg(bytes_data_ptr(data), data.length().to_int64()) == 0 { toast(tr("复制图片失败")) }
   } else {
-    hostapi::clipboard_set_image(png)
+    hostapi::clipboard_set_image(data)
   }
 }
 
