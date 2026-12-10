@@ -17,3 +17,5 @@ void ps_capture_ask(void);
 void ps_bmp_header(uint8_t h[54], int32_t w, int32_t hh);
 BOOL ps_is_pin_window_number(NSInteger num);
 BOOL ps_is_own_selectable_window_number(NSInteger num);
+
+CGImageRef ps_capture_crop_image(int x, int y, int w, int h) CF_RETURNS_RETAINED;

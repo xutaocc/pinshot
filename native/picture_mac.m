@@ -140,3 +140,72 @@ moonbit_bytes_t ps_picture_oriented(moonbit_bytes_t pic, int32_t turns, int32_t 
     return out;
   }
 }
+
+// Publish the requested type immediately. An early paste waits for this particular
+// job; finishing an older copy never replaces more recent clipboard contents.
+@interface PSCopyProvider : NSObject <NSPasteboardItemDataProvider>
+@property(strong) NSData *encoded;
+@property(strong) dispatch_group_t ready;
+@end
+
+@implementation PSCopyProvider
+- (void)pasteboard:(NSPasteboard *)board item:(NSPasteboardItem *)item provideDataForType:(NSPasteboardType)type {
+  dispatch_group_wait(self.ready, DISPATCH_TIME_FOREVER);
+  if (self.encoded) [item setData:self.encoded forType:type];
+}
+@end
+
+int ps_enqueue_copy(const uint8_t *bytes, int64_t length, int x, int y, int w, int h,
+                    int format, double dpi, const char *destination) {
+  CGImageRef crop = length ? NULL : ps_capture_crop_image(x, y, w, h);
+  if (!length && !crop) return 0;
+  NSData *rendered = length ? [NSData dataWithBytes:bytes length:(NSUInteger)length] : nil;
+  NSString *path = [NSString stringWithUTF8String:destination];
+  NSString *type = format ? UTTypeJPEG.identifier : NSPasteboardTypePNG;
+  PSCopyProvider *provider = [PSCopyProvider new];
+  provider.ready = dispatch_group_create();
+  NSPasteboardItem *item = [NSPasteboardItem new];
+  [item setDataProvider:provider forTypes:@[type]];
+  NSPasteboard *board = NSPasteboard.generalPasteboard;
+  static dispatch_queue_t queue;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{ queue = dispatch_queue_create("pinshot.copy", DISPATCH_QUEUE_SERIAL); });
+  dispatch_group_async(provider.ready, queue, ^{
+    @autoreleasepool {
+      if (rendered && !format) {
+        provider.encoded = rendered;
+      } else {
+        CGImageSourceRef source = rendered ? CGImageSourceCreateWithData((__bridge CFDataRef)rendered, NULL) : NULL;
+        CGImageRef image = source ? CGImageSourceCreateImageAtIndex(source, 0, NULL) : crop;
+        if (image) {
+          NSMutableData *output = [NSMutableData data];
+          CGImageDestinationRef dest = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)output,
+              (__bridge CFStringRef)type, 1, NULL);
+          if (dest) {
+            NSMutableDictionary *opts = [@{(id)kCGImagePropertyDPIWidth:@(dpi), (id)kCGImagePropertyDPIHeight:@(dpi)} mutableCopy];
+            if (format) opts[(id)kCGImageDestinationLossyCompressionQuality] = format == 2 ? @0.80 : @0.92;
+            CGImageDestinationAddImage(dest, image, (__bridge CFDictionaryRef)opts);
+            if (CGImageDestinationFinalize(dest)) provider.encoded = output;
+            CFRelease(dest);
+          }
+          CGImageRelease(image);
+        }
+        if (source) CFRelease(source);
+      }
+    }
+  });
+  [board clearContents];
+  BOOL published = [board writeObjects:@[item]];
+  NSInteger revision = board.changeCount;
+  dispatch_group_notify(provider.ready, dispatch_get_main_queue(), ^{
+    if (!published || !provider.encoded) ps_post(@{@"do":@"copy-failed"});
+    else if (board.changeCount == revision) [board dataForType:type];
+  });
+  if (path.length) dispatch_async(queue, ^{
+    if (!provider.encoded) return;
+    [NSFileManager.defaultManager createDirectoryAtPath:path.stringByDeletingLastPathComponent
+                           withIntermediateDirectories:YES attributes:nil error:nil];
+    if (![provider.encoded writeToFile:path atomically:YES]) ps_post(@{@"do":@"copy-save-failed"});
+  });
+  return 1;
+}

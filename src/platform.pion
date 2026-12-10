@@ -199,6 +199,7 @@ extern "C" fn c_ps_wallpaper() -> Ptr = "ps_wallpaper"
 extern "C" fn c_ps_stamp() -> Ptr = "ps_stamp"
 extern "C" fn ps_autostart() -> Int = "ps_autostart"
 extern "C" fn ps_set_autostart(on : Int) -> Int = "ps_set_autostart"
+extern "C" fn c_ps_enqueue_copy(data : Ptr, length : Int64, x : Int, y : Int, w : Int, h : Int, format : Int, dpi : Double, path : Ptr) -> Int = "ps_enqueue_copy"
 extern "C" fn c_ps_copy_jpeg(data : Ptr, length : Int64) -> Int = "ps_copy_jpeg"
 extern "C" fn c_ps_clipboard_image() -> Ptr = "ps_clipboard_image"
 

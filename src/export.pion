@@ -101,33 +101,40 @@ fn picture_of_part(done : (Option[Bytes]) -> Unit, framed~ : Bool = true) -> Uni
   }, done_with_dpi, scale=k)
 }
 
+fn enqueue_mac_copy(data : Bytes, r : Rect, dpi : Double) -> Bool {
+  if hostapi::platform() != 0 || ui::env("PINSHOT_TEST_COPY") != "" { return false }
+  let s = settings.untracked()
+  let path = cstr(if s.keep_copies { file_in(s.save_dir, file_name()) } else { "" })
+  c_ps_enqueue_copy(bytes_data_ptr(data), data.length().to_int64(), r.x, r.y, r.w, r.h,
+    s.save_format, dpi, bytes_data_ptr(path)) != 0
+}
+
+fn copy_capture_picture(png : Bytes, dpi : Double) -> Unit {
+  if enqueue_mac_copy(png, Rect::{ x: 0, y: 0, w: 0, h: 0 }, dpi) { return }
+  copy_picture(png)
+  let s = settings.untracked()
+  if s.keep_copies { write_picture_file(file_in(s.save_dir, file_name()), png) }
+}
+
 fn copy_out() -> Unit {
-  if exporting.v != "" || sel.untracked().is_none() {
-    return
-  }
+  guard exporting.v == "" && sel.untracked() is Some(r) else { return }
   exporting.v = "copy"
   shutter()
-  let t0 = ps_now_ms()
-  match sel.untracked() {
-    Some(r) => {
-      r_w.v = r.w
-      r_h.v = r.h
-    }
-    None => ()
-  }
   ps_cloak(0, 1)
+  finish_poly()
+  if words_open.untracked().is_some() { commit_words() }
+  let dpi = export_dpi(mon_scale.untracked())
+  if !beauty_on.untracked() && marks.untracked().length() == 0 && draft.untracked().is_none() &&
+    enqueue_mac_copy("".to_bytes(), r, dpi) {
+    exporting.v = ""
+    close_capture()
+    return
+  }
   picture_of_part(fn(png) {
     exporting.v = ""
     match png {
-      Some(png) => {
-        copy_picture(png)
-        log("copy \{r_w.v}x\{r_h.v}: \{png.length()} bytes in \{num(ps_now_ms() - t0)} ms")
-        if settings.untracked().keep_copies {
-          let dir = settings.untracked().save_dir
-          write_picture_file(file_in(dir, file_name()), png)
-        }
-      }
-      None => ()
+      Some(data) => copy_capture_picture(data, dpi)
+      None => toast(tr("复制图片失败"))
     }
     close_capture()
   })
@@ -222,10 +229,6 @@ fn pin_out() -> Unit {
     close_capture()
   })
 }
-
-let r_w : signals::Ref[Int] = signals::ref_new(0)
-
-let r_h : signals::Ref[Int] = signals::ref_new(0)
 
 fn shutter() -> Unit {
   if settings.untracked().sound {

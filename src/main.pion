@@ -148,6 +148,8 @@ fn told(json : String, bytes : Option[Bytes]) -> Unit {
       } else {
         ps_capture_release()
       }
+    "copy-failed" => toast(tr("复制图片失败"))
+    "copy-save-failed" => toast(tr("保存截图副本失败"))
     "capture-failed" => toast(tr("截图失败，请重试。"))
     "pin-clipboard" => pin_clipboard()
     "pin-restore" => restore_pin()

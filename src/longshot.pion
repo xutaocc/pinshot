@@ -522,11 +522,7 @@ fn long_png_told(id : Int, w : Int, h : Int, ok : Bool, bytes : Option[Bytes]) -
   match kind {
     Copy => {
       shutter()
-      copy_picture(png)
-      log("long: copied \{w}x\{h}, \{png.length()} bytes")
-      if settings.untracked().keep_copies {
-        write_picture_file(file_in(settings.untracked().save_dir, file_name()), png)
-      }
+      copy_capture_picture(png, export_dpi(long_scale.v))
       long_close()
     }
     Save(path) => {

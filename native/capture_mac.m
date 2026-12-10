@@ -38,7 +38,8 @@ static moonbit_bytes_t ps_raw_bmp(const uint8_t *bits, int32_t w, int32_t hh, in
 }
 
 static BOOL pending, captureOpen;
-static uint8_t *capBits;
+static NSData *capturePixels;
+static const uint8_t *capBits;
 static int width, height, pitch;
 static double elapsed;
 static NSScreen *capturedScreen;
@@ -76,10 +77,8 @@ NSScreen *ps_capture_screen(void) { return capturedScreen; }
 
 void ps_capture_release(void) {
   capturedScreen = nil;
-  if (capBits) {
-    free(capBits);
-    capBits = NULL;
-  }
+  capturePixels = nil;
+  capBits = NULL;
   windows = nil;
   width = height = pitch = 0;
 }
@@ -151,7 +150,8 @@ static BOOL keepImage(CGImageRef image) {
   CGContextSetBlendMode(ctx, kCGBlendModeCopy);
   CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), image);
   CGContextRelease(ctx);
-  capBits = buf;
+  capturePixels = [NSData dataWithBytesNoCopy:buf length:(size_t)stride * h freeWhenDone:YES];
+  capBits = capturePixels.bytes;
   width = w;
   height = h;
   pitch = stride;
@@ -293,6 +293,21 @@ moonbit_bytes_t ps_capture_take(void) {
 }
 int32_t ps_capture_bmp_len(void) { return 0; }
 const void *ps_capture_bmp_ptr(void) { return NULL; }
+// The provider retains the immutable capture even after the overlay opens another screenshot.
+CGImageRef ps_capture_crop_image(int x, int y, int w, int h) {
+  if (!capturePixels || x < 0 || y < 0 || w <= 0 || h <= 0 || x > width - w || y > height - h) return NULL;
+  CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)capturePixels);
+  CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGImageRef full = CGImageCreate(width, height, 8, 32, pitch, space,
+      kCGBitmapByteOrder32Little | kCGImageAlphaNoneSkipFirst, provider, NULL, false, kCGRenderingIntentDefault);
+  CGColorSpaceRelease(space);
+  CGDataProviderRelease(provider);
+  if (!full) return NULL;
+  CGImageRef crop = CGImageCreateWithImageInRect(full, CGRectMake(x, y, w, h));
+  CGImageRelease(full);
+  return crop;
+}
+
 moonbit_bytes_t ps_capture_crop_rgba(int32_t x, int32_t y, int32_t w, int32_t h) {
   if (!capBits || width <= 0 || height <= 0 || x < 0 || y < 0 || w <= 0 || h <= 0)
     return moonbit_make_bytes(0, 0);

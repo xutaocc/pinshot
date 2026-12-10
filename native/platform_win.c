@@ -2883,3 +2883,7 @@ void ps_update_region_frame(HWND hwnd, int rx, int ry, int rw, int rh, COLORREF 
 }
 
 void ps_move_cursor(void) { SetCursor(LoadCursor(NULL, IDC_SIZEALL)); }
+
+// The macOS capture provider uses a retained Core Graphics image.
+int ps_enqueue_copy(const uint8_t *bytes, int64_t length, int x, int y, int w, int h,
+                    int format, double dpi, const char *destination) { return 0; }

@@ -102,11 +102,7 @@ fn cap_copy_picture(p : Pin) -> Unit {
   }
   let png = pin_out_picture(p)
   shutter()
-  copy_picture(png)
-  log("copy translated \{p.w}x\{p.h}: \{png.length()} bytes")
-  if settings.untracked().keep_copies {
-    write_picture_file(file_in(settings.untracked().save_dir, file_name()), png)
-  }
+  copy_capture_picture(png, export_dpi(mon_scale.untracked()))
   close_capture()
 }
 
