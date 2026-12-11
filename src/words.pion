@@ -100,7 +100,7 @@ fn finish_mark_tap(m : Mark, x : Double, y : Double) -> Unit {
   if inside { edit_mark_words(m) }
 }
 
-fn commit_words() -> Unit {
+fn commit_words(keep_selected~ : Bool = false) -> Unit {
   match words_open.untracked() {
     Some(at) => {
       let raw = words_field.commit_composing()
@@ -110,6 +110,7 @@ fn commit_words() -> Unit {
         words_target.v = None
         if mark_index(target.id) is Some(i) {
           let m = marks.untracked()[i]
+          if keep_selected { selected.set(Some(m.id)) }
           if text == "" && m.tool == Words {
             selected.set(Some(m.id))
             let _ = delete_selected()
@@ -128,7 +129,7 @@ fn commit_words() -> Unit {
         let m = new_mark(Words, [(at.0 + words_pad_x * k, at.1)])
         add_mark({ ..m, words: text, lettering: { ..m.lettering, bold: words_edit_bold.untracked(), font_size: words_edit_size.untracked() } })
       }
-      selected.set(None)
+      if !keep_selected { selected.set(None) }
       last_mark_tap.v = None
     }
     None => ()
@@ -215,6 +216,33 @@ fn words_editor(layer : view::View) -> Unit {
         command_sends=false,
         edit=fn(change) { caret.set(change.selection.1) },
       )
+      if !caption {
+        // The four narrow strips leave the text surface available for caret placement and selection.
+        for side in 0..<4 {
+          let _ = f.box(fn(edge) {
+            let zero = Some(0.0)
+            let inset = match side {
+              0 => (zero, zero, zero, None)
+              1 => (zero, None, zero, zero)
+              2 => (zero, zero, None, zero)
+              _ => (None, zero, zero, zero)
+            }
+            let _ = edge.points(view::Live::Is(true)).takes(fn(w, h, _) { [(0.0, 0.0, w, h)] }).over_at(view::Live::Is(inset))
+            if side < 2 { let _ = edge.height(view::Live::Is(Some(3.0))) }
+            else { let _ = edge.width(view::Live::Is(Some(4.0))) }
+            let _ = edge.cursor(view::Live::By(fn() {
+              Some(if words_field.composed_said().trim() == "" { view::Cursor::IBeam } else { view::Cursor::Grab })
+            })).on_pointer_moved(fn() {
+              if words_open.untracked().is_none() || words_field.composed_said().trim() == "" { return }
+              if edge.pointer_here() is Some((dx, dy)) {
+                let (left, top, _, _) = edge.rect()
+                pointer_px.set(to_px(left + dx, top + dy))
+              }
+              commit_words(keep_selected=true)
+            })
+          })
+        }
+      }
       words_field.focus()
       node.reacts(fn() { words_field.focused() }, at_start=false, fn(focused) {
         if !focused && words_open.untracked().is_some() { commit_words() }

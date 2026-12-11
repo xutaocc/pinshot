@@ -217,3 +217,33 @@ test "inactive shapes ignore dragging and release adjustment on window blur" {
   assert_true(selected.untracked().is_none())
   overlay_tester_done(t)
 }
+
+test "hovering the live text border selects the annotation for adjustments" {
+  let t = overlay_tester()
+  sel.set(Some(Rect::{ x: 100, y: 100, w: 1800, h: 1200 }))
+  tool.set(Words)
+  open_words(500.0, 500.0)
+  words_field.set("hover to adjust")
+  t.run_shown(120.0)
+  guard words_open.untracked() is Some((x, y)) else { panic("missing editor") }
+  let left = x / 2.0
+  let top = y / 2.0 - 2.0
+  t.move_to(left + 18.0, top + 10.0)
+  debug_assert(words_open.untracked().is_some(), "interior closed")
+  t.move_to(left + 34.0, top + 2.0)
+  t.run_shown(100.0)
+  debug_assert(words_open.untracked().is_none(), "border still editing")
+  let m = marks.untracked()[0]
+  debug_assert(selected.untracked() == Some(m.id) && m.words == "hover to adjust", "lost selection")
+  t.drag(left + 34.0, top + 2.0, left + 64.0, top + 22.0)
+  let moved = marks.untracked()[0]
+  debug_assert(moved.pts[0].0 == m.pts[0].0 + 60.0 && moved.pts[0].1 == m.pts[0].1 + 40.0, "move failed")
+  let (cx, cy) = words_frame(moved, 2.0).corner(3)
+  t.drag(cx / 2.0, cy / 2.0, cx / 2.0 + 24.0, cy / 2.0 + 8.0)
+  assert_true(words_font_size(marks.untracked()[0]) > words_font_size(moved))
+  t.click(view::Role::Button, label=tr("编辑文字"))
+  t.run_shown(100.0)
+  assert_true(words_field.text() == m.words)
+  commit_words()
+  overlay_tester_done(t)
+}
